@@ -214,10 +214,11 @@ class History(unittest.TestCase):
         save_history([offer()])
         for broken in (b"nem adatbazis " * 100, b"", None):
             file.unlink() if broken is None else file.write_bytes(broken)
-            page = self.publish([offer()])
-            self.assertEqual(len(page["products"]), 1)
-            self.assertIn("Ártörténet", page["errors"][0])
-            self.assertEqual(file.read_bytes() if file.exists() else None, broken)
+            for products in ([offer()], []):
+                page = self.publish(products)
+                self.assertEqual(len(page["products"]), len(products))
+                self.assertIn("Ártörténet", page["errors"][0])
+                self.assertEqual(file.read_bytes() if file.exists() else None, broken)
 
 
 if __name__ == "__main__":

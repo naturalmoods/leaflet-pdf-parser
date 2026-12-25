@@ -463,6 +463,7 @@ def save_history(products):
         if not started.exists():
             db.execute(f"CREATE TABLE IF NOT EXISTS prices ({', '.join(f'[{c}]' for c in HISTORY)})")
             db.execute("CREATE INDEX IF NOT EXISTS offer ON prices (store, ident)")
+        db.execute("SELECT 1 FROM prices LIMIT 1")  # üres terméklistánál is kiderül, ha a fájl sérült
         for key, rows in list(offers.items()):
             # A dátum nélkülivé vált régi (kézzel bemásolt) újság nem írja felül a korábban kiolvasott dátumot.
             if not any(r[3] for r in rows) and db.execute(
