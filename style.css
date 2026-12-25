@@ -58,6 +58,12 @@
       animation: fade-x linear both; animation-timeline: scroll(self inline);
     }
   }
+  /* Egy figyelt termék ajánlatai egymás mellett, oldalra görgetve; a kilógó kártya jelzi, hogy van tovább. */
+  .strip {
+    display: flex; gap: .75rem; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: 1rem;
+    margin-inline: -1rem; padding: .25rem 1rem 1rem;
+    @media (width >= 40rem) { margin-inline: -1.5rem; padding-inline: 1.5rem; scroll-padding-inline: 1.5rem; }
+  }
   .pop {
     transition: opacity .2s, scale .2s, overlay .2s allow-discrete, display .2s allow-discrete;
     &, &::backdrop { opacity: 0; }
@@ -67,6 +73,8 @@
     @starting-style { &[open], &[open]::backdrop { opacity: 0; } &[open] { scale: .97; } }
   }
 }
+/* A sorban a képernyőn kívüli kártyák becsült magassága szétnyomná a sort; ezért rétegen kívül, a segédosztály fölött. */
+.strip > .card { content-visibility: visible; flex: none; width: clamp(9.75rem, 42vw, 14rem); scroll-snap-align: start; }
 @property --left { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @property --right { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes fade-x {
