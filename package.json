@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "scripts": {
+    "css": "tailwindcss -i style.css -o static/app.css --minify"
+  },
+  "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

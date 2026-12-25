@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="hu">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Akciós termékek</title>
+<link rel="stylesheet" href="/static/app.css">
+<body class="min-h-dvh bg-paper font-sans text-sm text-ink antialiased">
+<header class="sticky top-0 z-10 border-b border-line/70 bg-paper/80 backdrop-blur-xl backdrop-saturate-150">
+  <div class="mx-auto grid max-w-screen-2xl grid-cols-[minmax(0,1fr)] gap-3 px-4 py-3 sm:px-6">
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div id="views" role="group" aria-label="Nézet" class="flex w-full gap-1 rounded-full bg-ink/7 p-1 sm:w-auto">
+        <button data-view="watch" class="flex-1 rounded-full px-3 py-2 font-medium whitespace-nowrap text-muted transition hover:text-ink aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:shadow-sm sm:flex-none sm:px-4">Figyelt</button>
+        <button data-view="pairs" class="flex-1 rounded-full px-3 py-2 font-medium whitespace-nowrap text-muted transition hover:text-ink aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:shadow-sm sm:flex-none sm:px-4">Több boltban</button>
+        <button data-view="all" class="flex-1 rounded-full px-3 py-2 font-medium whitespace-nowrap text-muted transition hover:text-ink aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:shadow-sm sm:flex-none sm:px-4">Minden termék</button>
+      </div>
+      <p class="text-muted sm:ml-auto"><span id="count" role="status" class="font-medium text-ink"></span> <span id="updated"></span></p>
+    </div>
+    <p id="errors" role="alert" hidden class="rounded-xl bg-ink px-4 py-3 font-medium text-paper"></p>
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="relative min-w-52 flex-1">
+        <span class="pointer-events-none absolute inset-y-0 left-4 grid place-items-center text-muted"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z"/></svg></span>
+        <input type="search" id="q" placeholder="Név vagy márka" aria-label="Keresés" class="h-11 w-full rounded-full border border-line bg-surface pr-4 pl-11 text-base transition placeholder:text-muted hover:border-ink/40 focus:border-ink focus:ring-4 focus:ring-ink/10 focus:outline-none">
+      </div>
+      <button id="today"></button>
+      <div id="stores" role="group" aria-label="Üzlet" class="fade-x -m-1 flex max-w-full min-w-0 gap-2 overflow-x-auto p-1"></div>
+    </div>
+    <div id="filter" class="flex items-center gap-2">
+      <div id="groups" role="group" aria-label="Termékcsoport" class="fade-x -m-1 flex min-w-0 gap-2 overflow-x-auto p-1 lg:flex-wrap"></div>
+      <button id="all" class="ml-auto h-9 shrink-0 rounded-full px-3 font-medium text-muted underline underline-offset-4 transition hover:text-ink">Szűrés törlése</button>
+    </div>
+  </div>
+</header>
+<main class="mx-auto max-w-screen-2xl px-4 py-6 sm:px-6">
+  <p id="closed" role="status" hidden class="mb-6 rounded-2xl border border-line bg-surface px-5 py-4 text-base"></p>
+  <form id="edit" class="max-w-2xl rounded-3xl border border-line bg-surface p-5 sm:p-6">
+    <label for="lines" class="text-base font-semibold">Mit figyeljek?</label>
+    <p id="hint" class="mt-1 text-muted">Soronként egy, szabadon megfogalmazva. Árhatárt is írhatsz.</p>
+    <textarea id="lines" aria-describedby="hint" placeholder="kávé&#10;trappista sajt&#10;pezsgő 1500 Ft alatt" class="mt-3 field-sizing-content max-h-80 min-h-28 w-full resize-y rounded-xl border border-line bg-paper px-4 py-3 text-base leading-relaxed transition placeholder:text-muted hover:border-ink/40 focus:border-ink focus:ring-4 focus:ring-ink/10 focus:outline-none"></textarea>
+    <div class="mt-3 flex flex-wrap items-center gap-3">
+      <button class="h-11 rounded-full bg-ink px-5 font-semibold text-paper transition hover:bg-ink/85 active:scale-98 disabled:cursor-wait disabled:opacity-50">Mentés és keresés</button>
+      <span id="saving" role="status" class="text-muted"></span>
+    </div>
+  </form>
+  <div id="list"></div>
+</main>
+<dialog id="offers" closedby="any" aria-labelledby="offers-title" class="pop m-auto max-h-[92dvh] w-[min(96vw,64rem)] max-w-none overflow-auto rounded-3xl bg-paper p-4 text-ink sm:p-6">
+  <div class="mb-4 flex items-start gap-3">
+    <div class="min-w-0 flex-1"><h2 id="offers-title" class="text-xl font-semibold tracking-tight"></h2><p class="mt-1 text-muted">A legolcsóbb egységárú elöl. A képre kattintva az újság oldala nyílik meg.</p></div>
+    <button id="offers-close" aria-label="Bezárás" class="grid size-10 shrink-0 place-items-center rounded-full border border-line transition hover:bg-ink hover:text-paper"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div id="offers-list" class="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] sm:gap-4"></div>
+</dialog>
+<dialog id="view" closedby="any" aria-labelledby="title" class="pop m-auto h-[96dvh] max-h-none w-[min(96vw,70rem)] max-w-none grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3 rounded-3xl bg-surface p-3 text-ink open:grid">
+  <div class="flex items-center gap-2">
+    <button id="prev" aria-label="Előző termék" class="grid size-10 shrink-0 place-items-center rounded-full border border-line transition hover:bg-ink hover:text-paper"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+    <button id="next" aria-label="Következő termék" class="grid size-10 shrink-0 place-items-center rounded-full border border-line transition hover:bg-ink hover:text-paper"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+    <p id="title" class="min-w-0 flex-1 px-2 font-medium"></p>
+    <button id="close" aria-label="Bezárás" class="grid size-10 shrink-0 place-items-center rounded-full border border-line transition hover:bg-ink hover:text-paper"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div class="overflow-auto rounded-xl text-center">
+    <div class="relative inline-block">
+      <img id="sheet" alt="" class="block max-w-full">
+      <div id="mark" class="pointer-events-none absolute h-10 w-20 -translate-3 rounded-full border-3 border-[#181818] ring-3 ring-[#fbfbfb]"></div>
+    </div>
+  </div>
+</dialog>
+<script type="module">
+const $ = id => document.getElementById(id);
+const response = await fetch('products.json');
+if (!response.ok) {
+  $('list').textContent = 'Az első letöltés és feldolgozás még fut, ez 5–10 perc. Utána frissítsd az oldalt.';
+  $('edit').hidden = true;
+  throw new Error('nincs még products.json');
+}
+const data = await response.json();
+const { groups, products } = data;
+products.forEach((p, n) => p.n = n);
+const now = new Date();
+const iso = d => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+// Munkaszüneti nap (Mt. 102. §) vagy húsvét-, pünkösdvasárnap: a boltok zárva vannak.
+function holiday(d) {
+  const y = d.getFullYear(), fixed = { '01-01': 'újév', '03-15': 'nemzeti ünnep', '05-01': 'a munka ünnepe', '08-20': 'államalapítás ünnepe',
+    '10-23': 'nemzeti ünnep', '11-01': 'mindenszentek', '12-24': 'szenteste', '12-25': 'karácsony', '12-26': 'karácsony' };
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, h = (19 * a + b - Math.floor(b / 4) - Math.floor((b - Math.floor((b + 8) / 25) + 1) / 3) + 15) % 30;
+  const l = (32 + 2 * (b % 4) + 2 * Math.floor(c / 4) - h - c % 4) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  const easter = Date.UTC(y, Math.floor(n / 31) - 1, n % 31 + 1), after = (Date.UTC(y, d.getMonth(), d.getDate()) - easter) / 864e5;
+  return fixed[iso(d).slice(5)] ?? { '-2': 'nagypéntek', 0: 'húsvét', 1: 'húsvét', 49: 'pünkösd', 50: 'pünkösd' }[after];
+}
+const shopping = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+while (holiday(shopping)) shopping.setDate(shopping.getDate() + 1);
+const closed = holiday(now);
+// Az első nap, amikor vásárolni lehet: nyitvatartási napon a mai. Minden akció ehhez a naphoz mérve él vagy járt le.
+const today = iso(shopping);
+const live = p => !p.until || p.until >= today;
+const onToday = p => (!p.from || p.from <= today) && (!p.to || p.to >= today);
+let onlyToday = localStorage.getItem('today') === '1';
+const visible = p => live(p) && (!onlyToday || onToday(p));
+const day = iso => iso.slice(5).replace('-', '.') + '.';
+const pairOf = new Map();
+for (const s of data.pairs) for (const n of s.ids) if (!pairOf.has(products[n])) pairOf.set(products[n], s.ids.map(m => products[m]));
+let view = localStorage.getItem('view') ?? 'watch';
+const ft = n => n.toLocaleString('hu-HU') + ' Ft';
+const src = p => `${p.dir}/${p.page}.jpg`;
+const name = p => p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCase()) ? `${p.brand} ${p.name}` : p.name;
+const picked = key => new Set(JSON.parse(localStorage.getItem(key) ?? '[]'));
+const active = { groups: picked('groups'), stores: picked('stores') };
+let shown = [], list = shown, at = 0;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+const CHIP = 'h-9 shrink-0 rounded-full border border-line bg-surface px-4 font-medium whitespace-nowrap transition hover:border-ink aria-pressed:border-ink aria-pressed:bg-ink aria-pressed:text-paper';
+const PILL = 'rounded-full bg-[#181818] px-2.5 py-1 text-xs font-semibold text-[#fbfbfb]';
+
+// A boltok logójának színei: [sáv, felirat, csík].
+const COLORS = { Lidl: ['#fff000', '#0b3f86', '#e3000f'], ALDI: ['#17255a', '#fbfbfb', '#f58220'], SPAR: ['#00713a', '#fbfbfb', '#ed1c24'],
+  INTERSPAR: ['#d91f26', '#fbfbfb', '#00713a'], Penny: ['#b8001c', '#ffd500', '#ffd500'], Tesco: ['#00539f', '#fbfbfb', '#ee1c2e'] };
+function paint(e, store) {
+  const [band, text, line] = COLORS[store] ?? ['#181818', '#fbfbfb', '#fbfbfb'];
+  for (const [k, v] of Object.entries({ band, text, line })) e.style.setProperty(`--${k}`, v);
+  return e;
+}
+
+const logo = store => Object.assign(el('img'), { src: `/static/${store.toLowerCase()}.png`, alt: '', onerror() { this.remove(); } });
+
+function chips(kind, field, names) {
+  $(kind).replaceChildren();
+  for (const n of names) {
+    const total = products.filter(p => visible(p) && p[field] === n).length;
+    if (!total && !active[kind].has(n)) continue;
+    const b = el('button', CHIP, kind === 'stores' ? '' : n);
+    b.setAttribute('aria-label', `${n}, ${total} termék`);
+    if (kind === 'stores') {
+      const mark = logo(n);
+      mark.className = '-ml-1.5 inline-block max-h-6 max-w-20 rounded-sm align-middle';
+      // Logó helyett a név, ha nincs hozzá kép.
+      mark.onerror = () => mark.replaceWith(n);
+      b.prepend(mark);
+    }
+    b.append(el('span', 'ml-1.5 font-normal opacity-60', total));
+    b.setAttribute('aria-pressed', active[kind].has(n));
+    b.onclick = () => {
+      const on = !active[kind].delete(n);
+      if (on) active[kind].add(n);
+      b.setAttribute('aria-pressed', on);
+      localStorage.setItem(kind, JSON.stringify([...active[kind]]));
+      render();
+    };
+    $(kind).append(b);
+  }
+}
+
+// A termék kivágott fotója; ahol az újság nem tartalmazza külön (pl. Penny), ott az oldal kivágata.
+function picture(p) {
+  if (!p.cut?.length) return crop(p);
+  const box = el('div', 'relative aspect-square w-full overflow-hidden bg-[#f4f4f4]');
+  const [x0, y0, x1, y1] = p.photo, sheet = el('div', 'absolute inset-[8%]');
+  for (const [file, a, b, c, d] of p.cut) {
+    const img = Object.assign(el('img', 'absolute max-w-none object-fill'), { loading: 'lazy', alt: '', src: `${p.dir}/${file}` });
+    // Az oldal magassága csak a képpel együtt derül ki, a réteg a saját arányából számol.
+    img.onload = () => {
+      const ratio = (img.naturalHeight / img.naturalWidth) * (c - a) / (d - b);
+      const side = Math.max(x1 - x0, (y1 - y0) * ratio);
+      Object.assign(img.style, {
+        width: (c - a) / side * 100 + '%', height: (d - b) * ratio / side * 100 + '%',
+        left: ((side - x0 - x1) / 2 + a) / side * 100 + '%', top: ((side - (y0 + y1) * ratio) / 2 + b * ratio) / side * 100 + '%',
+      });
+    };
+    sheet.append(img);
+  }
+  box.append(sheet);
+  return box;
+}
+
+function crop(p) {
+  const box = el('div', 'relative aspect-square w-full overflow-hidden bg-ink/5'), img = el('img', 'absolute max-w-none');
+  img.loading = 'lazy';
+  img.alt = '';
+  img.src = src(p);
+  // Négyzet a termékfotó köré, az oldal szélességének egységében, az oldalon belül tartva.
+  img.onload = () => {
+    const h = img.naturalHeight / img.naturalWidth;
+    const [x0, y0, x1, y1] = p.photo ?? [0, 0, 1, 1 / h];
+    const side = Math.min(1, Math.max(x1 - x0, (y1 - y0) * h) * 1.08);
+    const keep = (middle, max) => Math.min(max - side, Math.max(0, middle - side / 2));
+    img.style.width = 100 / side + '%';
+    img.style.left = -keep((x0 + x1) / 2, 1) / side * 100 + '%';
+    img.style.top = -keep((y0 + y1) / 2 * h, h) / side * 100 + '%';
+  };
+  box.append(img);
+  return box;
+}
+
+// A kész kártya megmarad, a keresés csak elővesz és elrejt; a képernyőn kívülieket a böngésző nem rajzolja ki.
+const made = new Map();
+function card(p, i, section) {
+  const key = `${view} ${section} ${p.n}`;
+  const b = made.get(key) ?? build(p);
+  made.set(key, b);
+  b.firstChild.onclick = () => { list = shown; open(i); $('view').showModal(); };
+  return b;
+}
+
+function build(p, inOffers) {
+  const b = paint(el('article', 'card [content-visibility:auto] [contain-intrinsic-size:auto_none_auto_24rem] sm:[contain-intrinsic-size:auto_none_auto_30rem]'), p.store);
+  const main = el('button', 'group flex w-full flex-1 flex-col text-left'), info = el('div', 'grid w-full gap-1 p-3 sm:p-4'), photo = picture(p);
+  const end = p.to ?? (p.from > p.until ? null : p.until);
+  const dates = p.from || end ? `${p.from ? day(p.from) : ''}–${end ? day(end) : ''}` : p.valid;
+  const band = el('div', 'band', '');
+  band.append(el('span', 'text-sm font-extrabold tracking-tight sm:text-base', p.store), el('span', 'text-xs font-medium tabular-nums', dates));
+  const price = el('div', 'flex flex-wrap items-baseline gap-x-2');
+  const amount = el('span', 'text-2xl font-bold tracking-tight tabular-nums', ft(p.price));
+  if (p.price_unit) amount.append(el('span', 'text-sm font-medium tracking-normal text-muted', ' /' + p.price_unit.replace(/^\//, '')));
+  price.append(amount);
+  if (p.old_price) price.append(el('s', 'text-muted tabular-nums', ft(p.old_price)));
+  const pills = el('div', 'absolute top-2 left-2 flex flex-wrap gap-1');
+  if (p.old_price > p.price) pills.append(el('span', PILL, `−${Math.floor(100 - p.price / p.old_price * 100)}%`));
+  if (p.app_price) pills.append(el('span', PILL, { Lidl: 'Lidl Plus', Penny: 'PENNY Kártya', Tesco: 'Clubcard', SPAR: 'MYSPAR', INTERSPAR: 'MYSPAR' }[p.store] ?? 'Kártyával'));
+  photo.append(pills);
+  info.append(price, el('strong', 'font-semibold break-words', name(p)));
+  info.append(el('span', 'text-xs text-muted', [p.size, per(p)].filter(Boolean).join(' · ')));
+  if (p.from > today) info.append(el('span', 'text-xs font-semibold', `Még nem él, ${day(p.from)} indul`));
+  if (p.to && p.to < today) info.append(el('span', 'text-xs font-semibold', `Az akciós ár ${day(p.to)} lejárt`));
+  if (p.check) info.append(el('div', 'mt-1.5 rounded-lg border border-dashed border-ink px-2.5 py-1.5 text-xs font-medium', 'Ellenőrizd az oldalon!'));
+  main.append(band, photo, info);
+  b.append(main);
+  const others = inOffers ? [] : elsewhere(p);
+  if (others.length) b.append(alternatives(p, others));
+  return b;
+}
+
+// Ugyanez a termék a többi boltban: boltonként a legolcsóbb, még megvehető ajánlat.
+function elsewhere(p) {
+  const best = new Map();
+  for (const o of (pairOf.get(p) ?? []).filter(o => o.store !== p.store && buyable(o)).sort((a, b) => order(p, a) - order(p, b) || byPrice(a, b)))
+    if (!best.has(o.store)) best.set(o.store, o);
+  return [...best.values()];
+}
+const buyable = p => live(p) && !(p.to < today);
+const order = (p, o) => o.per && o.per[1] === p.per?.[1] ? 0 : 1;
+
+function alternatives(p, others) {
+  const b = el('button', 'm-2 mt-0 grid gap-1 rounded-xl bg-ink/5 p-2 text-left text-xs transition hover:bg-ink/10');
+  b.append(el('span', 'px-1 font-semibold', 'Máshol is kapható'));
+  for (const o of others) {
+    const row = el('span', 'flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1'), diff = difference(p, o);
+    row.append(paint(el('span', 'tag', o.store), o.store), el('span', 'font-semibold tabular-nums', per(o) ?? ft(o.price)));
+    if (diff) row.append(el('span', diff < 0 ? 'rounded-full bg-ink px-2 py-0.5 font-semibold text-paper' : 'text-muted', diff < 0 ? `${-diff}%-kal olcsóbb` : `${diff}%-kal drágább`));
+    else if (diff === 0) row.append(el('span', 'text-muted', 'ugyanennyi'));
+    if (o.from > today) row.append(el('span', 'text-muted', `${day(o.from)} indul`));
+    b.append(row);
+  }
+  b.onclick = () => {
+    list = [p, ...pairOf.get(p).filter(o => o !== p && buyable(o))].sort(byPrice);
+    $('offers-title').textContent = name(p);
+    $('offers-list').replaceChildren(...list.map((o, i) => {
+      const c = build(o, true);
+      c.firstChild.onclick = () => { open(i); $('view').showModal(); };
+      return c;
+    }));
+    $('offers').showModal();
+  };
+  return b;
+}
+
+// Hány százalékkal drágább (+) vagy olcsóbb (-) a másik ajánlat; csak azonos egységben mérhető.
+function difference(p, o) {
+  if (!p.per || o.per?.[1] !== p.per[1]) return;
+  return Math.round((o.per[0] - p.per[0]) / p.per[0] * 100);
+}
+
+function per(p) {
+  return p.per ? `${ft(Math.round(p.per[0]))}/${p.per[1]}` : p.unit_price;
+}
+
+// Előbb az azonos egységben mérhetők, egységár szerint.
+const byPrice = (a, b) => (a.per?.[1] ?? '~').localeCompare(b.per?.[1] ?? '~') || (a.per?.[0] ?? a.price) - (b.per?.[0] ?? b.price);
+
+function sections() {
+  if (view === 'all') return groups.map(g => ({ name: g, items: products.filter(p => p.group === g) }));
+  return data[view].map(s => ({ name: s.name, items: s.ids.map(n => products[n]).sort(byPrice) }));
+}
+
+function render() {
+  const words = $('q').value.toLocaleLowerCase('hu').split(/\s+/).filter(Boolean);
+  const byGroup = view === 'all' && active.groups.size;
+  const fits = p => visible(p) && (!byGroup || active.groups.has(p.group)) &&
+    (!active.stores.size || active.stores.has(p.store)) && words.every(w => name(p).toLocaleLowerCase('hu').includes(w));
+  for (const b of $('views').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.view === view);
+  $('filter').hidden = view !== 'all';
+  $('all').hidden = !active.groups.size;
+  $('edit').hidden = view !== 'watch';
+  shown = [];
+  const blocks = [];
+  for (const [n, { name: title, items }] of sections().entries()) {
+    const hits = items.filter(fits);
+    // Összehasonlítás csak akkor van, ha szűrés és lejárat után is két bolt marad; boltszűrőnél az egyik is elég.
+    if (view === 'pairs' && !active.stores.size && new Set(items.filter(visible).map(p => p.store)).size < 2) continue;
+    if (!hits.length && view !== 'watch') continue;
+    const h = el('h2', 'mt-10 mb-4 text-2xl font-semibold tracking-tight', title);
+    h.append(el('span', 'ml-2 text-base font-normal text-muted', hits.length));
+    blocks.push(h);
+    if (!hits.length) { blocks.push(el('p', 'text-muted', onlyToday ? `${closed ? 'Nyitáskor' : 'Ma'} egyik boltban sem akciós.` : 'Most egyik újságban sincs.')); continue; }
+    const grid = el('div', 'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] sm:gap-4');
+    grid.append(...hits.map(p => card(p, shown.push(p) - 1, n)));
+    blocks.push(grid);
+  }
+  $('count').textContent = `${shown.length} termék`;
+  if (!blocks.length) blocks.push(el('p', 'mt-8 text-muted', onlyToday ? `${closed ? 'Nyitáskor' : 'Ma'} nincs ilyen akció.` : 'Nincs találat.'));
+  $('list').replaceChildren(...blocks);
+}
+
+function open(i) {
+  at = (i + list.length) % list.length;
+  const p = list[at];
+  $('title').textContent = `${at + 1}/${list.length} · ${name(p)} · ${ft(p.price)} · ${p.store}, ${p.page}. oldal`;
+  $('sheet').src = src(p);
+  $('mark').hidden = !p.pos;
+  if (p.pos) Object.assign($('mark').style, { left: p.pos[0] * 100 + '%', top: p.pos[1] * 100 + '%' });
+  $('mark').scrollIntoView({ block: 'center' });
+}
+
+$('updated').textContent = `· frissítve ${data.updated}`;
+$('errors').hidden = !data.errors.length;
+$('errors').textContent = data.errors.join(' · ');
+$('lines').value = data.watch.map(w => w.name).join('\n');
+for (const b of $('views').querySelectorAll('button')) b.onclick = () => {
+  view = b.dataset.view;
+  localStorage.setItem('view', view);
+  render();
+};
+$('edit').onsubmit = async e => {
+  e.preventDefault();
+  const button = $('edit').querySelector('button');
+  button.disabled = true;
+  $('saving').textContent = 'Keresés az újságokban, kb. fél perc…';
+  try {
+    const r = await fetch('watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('lines').value }) });
+    if (!r.ok) throw new Error(r.status);
+    location.reload();
+  } catch (error) {
+    $('saving').textContent = `Nem sikerült (${error.message}), próbáld újra.`;
+    button.disabled = false;
+  }
+};
+function filters() {
+  $('today').setAttribute('aria-pressed', onlyToday);
+  chips('stores', 'store', [...new Set(products.map(p => p.store))]);
+  chips('groups', 'group', groups);
+}
+$('today').className = CHIP;
+$('today').textContent = `${closed ? 'Nyitáskor' : 'Ma'} akciós (${day(today)})`;
+$('closed').hidden = !closed;
+if (closed) $('closed').textContent = `Ma (${day(iso(now))}, ${closed}) zárva vannak a boltok. A következő nyitvatartási nap ${shopping.toLocaleDateString('hu-HU', { month: 'long', day: 'numeric', weekday: 'long' })}: az akkor érvényes akciókat látod.`;
+$('today').onclick = () => {
+  onlyToday = !onlyToday;
+  localStorage.setItem('today', onlyToday ? '1' : '0');
+  filters();
+  render();
+};
+filters();
+// Napokig nyitva hagyott lapon is a valódi mai nap számítson.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && new Date().toDateString() !== now.toDateString()) location.reload();
+});
+$('q').oninput = render;
+$('all').onclick = () => {
+  active.groups.clear();
+  localStorage.removeItem('groups');
+  for (const b of $('groups').children) b.setAttribute('aria-pressed', false);
+  render();
+};
+$('prev').onclick = () => open(at - 1);
+$('next').onclick = () => open(at + 1);
+$('close').onclick = () => $('view').close();
+$('offers-close').onclick = () => $('offers').close();
+$('sheet').onload = () => $('mark').scrollIntoView({ block: 'center' });
+$('view').onkeydown = e => {
+  if (e.key === 'ArrowLeft') open(at - 1);
+  if (e.key === 'ArrowRight') open(at + 1);
+};
+if (!('closedBy' in HTMLDialogElement.prototype)) for (const d of [$('view'), $('offers')]) d.onclick = e => {
+  const r = d.getBoundingClientRect();
+  if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
+};
+render();
+</script>
+</html>

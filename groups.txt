@@ -1,0 +1,22 @@
+# Soronként egy termékcsoport. Kettőspont után pontosíthatod, mi tartozik bele.
+# Módosítás után indítsd újra a leaflet.py-t: csak a besorolás fut le újra.
+Zöldség, gyümölcs: friss, feldolgozatlan
+Hús, hal: nyers vagy fagyasztott hús és hal
+Felvágott, kolbász: sonka, szalámi, virsli, pástétom
+Tejtermék, tojás: sajt, joghurt, vaj, tej, túró
+Pékáru: kenyér, zsemle, péksütemény
+Kávé, tea
+Üdítő, víz: alkoholmentes italok, gyümölcslé
+Alkohol: bor, sör, pezsgő, tömény
+Édesség, nasi: csoki, keksz, chips, jégkrém, desszert
+Készétel, fagyasztott: pizza, saláta, konyhakész étel
+Alapélelmiszer: liszt, rizs, tészta, olaj, konzerv, fűszer, szósz
+Drogéria, háztartás: tisztítószer, kozmetikum, papíráru
+Állateledel: állatoknak való eledel és felszerelés
+Barkács, kert: szerszám, kerti eszköz
+Konyha, otthon: edény, kisgép, bútor, textil, dekoráció
+Ruha, cipő
+Játék, sport, elektronika
+Egészség: vérnyomásmérő, masszírozó, étrend-kiegészítő
+Virág, növény
+Tűzijáték, party

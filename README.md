@@ -1,0 +1,22 @@
+# leaflet-pdf-parser
+
+Letölti a Lidl, az ALDI, a SPAR, az INTERSPAR és a Penny friss akciós újságját, kiszedi a termékeket és az árakat, és megmutatja, mi van benne abból, amit figyelsz.
+
+    ./leaflet.py              # felület, közben 6 óránként friss újságot keres
+    ./leaflet.py --no-serve   # egyszeri frissítés
+
+- **Figyelt**: szabad szavas lista, a felületen szerkeszted (`watch.txt`).
+- **Több boltban**: azonos jellegű termékek egységár szerint összehasonlítva.
+- **Minden termék**: csoportonként; a csoportok a `groups.txt`-ben vannak.
+- **Ma akciós** gomb: bármelyik nézetben csak az marad, aminek az akciója ma érvényes. Munkaszüneti napon a következő nyitvatartási napra vált, és ki is írja.
+- **Máshol is kapható**: a kártya alján a többi bolt ára; rákattintva az összes ajánlat egymás mellett.
+
+A Tesco oldala nem enged gépi letöltést: az onnan mentett PDF-et `utolsónap_tesco_elsőnap_név.pdf` néven másold a `pdfs/` mappába (pl. `2026-12-31_tesco_2026-12-24_ujsag.pdf`), és ugyanúgy működik, mint a többi. Más nevű PDF is mehet oda, de azt neked kell törölni. A letöltött újságok lejárat után maguktól törlődnek.
+
+Kell hozzá: Python 3.11+, poppler (`pdftotext`, `pdftoppm`, `pdfimages`, `pdftohtml`), ImageMagick 7 (`magick`), bejelentkezett `claude` CLI, a Penny-újsághoz Chromium. A feldolgozott oldalakat a `data/` tárolja.
+
+A Penny újságja oldalanként egyetlen kép; onnan helyi AI-modell (rembg) vágja ki a termékeket, a háttérben, újságonként kb. negyed óra alatt. Telepítése (kb. 600 MB, nélküle az újság részlete látszik): `uv venv .venv && uv pip install --python .venv/bin/python 'rembg[cpu]'`; a modellt az első futás tölti le.
+
+A felület Tailwind v4. Ha az `index.html` osztályain vagy a `style.css`-en módosítasz: `npm install && npm run css`. A futtatáshoz ez nem kell, a kész CSS a `static/` mappában van.
+
+Teszt: `python3 -m unittest` és `.venv/bin/python cutout.py`

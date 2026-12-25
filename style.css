@@ -1,0 +1,77 @@
+@import "tailwindcss" source(none);
+@source "./index.html";
+
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/geist-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0;
+}
+@font-face {
+  font-family: Geist;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/geist-latin-wght-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+2000-206F, U+20AC, U+2190-2193, U+2212;
+}
+
+/* Tört fekete és tört fehér, a rendszer világos/sötét módját követve. */
+@theme {
+  --font-sans: Geist, ui-sans-serif, system-ui, sans-serif;
+  --color-paper: light-dark(#f4f4f4, #131313);
+  --color-surface: light-dark(#fbfbfb, #1c1c1c);
+  --color-ink: light-dark(#181818, #ededed);
+  --color-muted: light-dark(#5e5e5e, #a6a6a6);
+  --color-line: light-dark(#dedede, #343434);
+}
+
+@layer base {
+  :root { color-scheme: light dark; }
+  button:not(:disabled) { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+
+  :root { scrollbar-width: thin; scrollbar-color: var(--color-line) transparent; }
+}
+
+@layer components {
+  /* A bolt színe a kártya kerete, sávja és a kis boltcímke. */
+  .card {
+    display: flex; flex-direction: column; overflow: clip; border-radius: 1.25rem;
+    border: 1px solid var(--color-line); background: var(--color-surface); transition: border-color .2s, box-shadow .2s, translate .2s;
+    &:hover { border-color: var(--band); box-shadow: 0 12px 28px -12px rgb(24 24 24 / .35); translate: 0 -2px; }
+    :focus-visible { outline-offset: -3px; }
+  }
+  .band {
+    display: flex; flex-wrap: wrap; width: 100%; align-items: baseline; justify-content: space-between; column-gap: .5rem;
+    padding: .5rem .75rem; background: var(--band); color: var(--text); border-bottom: 3px solid var(--line);
+  }
+  .tag {
+    padding: .125rem .5rem; border-radius: .375rem; background: var(--band); color: var(--text); font-weight: 700;
+    box-shadow: inset 3px 0 var(--line); padding-inline-start: .625rem;
+  }
+  /* Elhalványul, amerre még görgethető. */
+  .fade-x {
+    scrollbar-width: none;
+    @supports (animation-timeline: scroll()) {
+      mask: linear-gradient(to right, transparent, #181818 var(--left), #181818 calc(100% - var(--right)), transparent);
+      animation: fade-x linear both; animation-timeline: scroll(self inline);
+    }
+  }
+  .pop {
+    transition: opacity .2s, scale .2s, overlay .2s allow-discrete, display .2s allow-discrete;
+    &, &::backdrop { opacity: 0; }
+    & { scale: .97; }
+    &::backdrop { background: rgb(19 19 19 / .6); backdrop-filter: blur(6px); transition: inherit; }
+    &[open], &[open]::backdrop { opacity: 1; scale: 1; }
+    @starting-style { &[open], &[open]::backdrop { opacity: 0; } &[open] { scale: .97; } }
+  }
+}
+@property --left { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --right { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes fade-x {
+  0% { --left: 0px; --right: 2rem; }
+  10%, 90% { --left: 2rem; --right: 2rem; }
+  100% { --left: 2rem; --right: 0px; }
+}
+@media (prefers-reduced-motion: reduce) { *, ::backdrop { transition-duration: 0s !important; } }
