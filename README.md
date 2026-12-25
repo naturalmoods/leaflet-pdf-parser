@@ -13,7 +13,7 @@ Letölti a Lidl, az ALDI, a SPAR, az INTERSPAR és a Penny friss akciós újság
 
 A Tesco oldala nem enged gépi letöltést: az onnan mentett PDF-et `utolsónap_tesco_elsőnap_név.pdf` néven másold a `pdfs/` mappába (pl. `2026-12-31_tesco_2026-12-24_ujsag.pdf`), és ugyanúgy működik, mint a többi. Más nevű PDF is mehet oda, de azt neked kell törölni. A letöltött újságok lejárat után maguktól törlődnek.
 
-Kell hozzá: Python 3.11+, poppler (`pdftotext`, `pdftoppm`, `pdfimages`, `pdftohtml`), ImageMagick 7 (`magick`), bejelentkezett `claude` CLI, a Penny-újsághoz Chromium. A feldolgozott oldalakat a `data/` tárolja.
+Kell hozzá: Python 3.11+, poppler (`pdftotext`, `pdftoppm`, `pdfimages`, `pdftohtml`), ImageMagick 7 (`magick`), bejelentkezett `claude` CLI, a Penny-újsághoz Chromium. A feldolgozott oldalakat a `data/` tárolja, az árakat lejárat után is a `data/history.db` (SQLite, `prices` tábla); ha eltűnik vagy megsérül, az oldal hibát ír, és nem kezd újat helyette.
 
 A Penny újságja oldalanként egyetlen kép; onnan helyi AI-modell (rembg) vágja ki a termékeket, a háttérben, újságonként kb. negyed óra alatt. Telepítése (kb. 600 MB, nélküle az újság részlete látszik): `uv venv .venv && uv pip install --python .venv/bin/python 'rembg[cpu]'`; a modellt az első futás tölti le.
 

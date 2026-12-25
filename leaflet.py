@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Friss újságok letöltése -> termékek árral -> figyelt és összehasonlított termékek -> böngészhető oldal.
 Használat: ./leaflet.py [--no-serve]   (--no-serve: egyszer frissít, aztán kilép)"""
-import hashlib, html, json, re, subprocess, sys, threading, time
+import hashlib, html, json, re, sqlite3, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing
 from datetime import date, timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -440,9 +441,50 @@ def load(errors):
     return products, names
 
 
+HISTORY = ("store", "ident", "dir", "start", "end", "until", "valid", "name", "brand", "size", "article",
+           "price", "price_unit", "unit_price", "app_price", "suspect")
+
+
+def save_history(products):
+    """Az árak a data/history.db-be, ahonnan lejárat után sem törlődnek. Egy tranzakció: vagy minden beíródik, vagy semmi.
+    Egy ajánlat soraiból mindig a legutóbbi állapot marad: ugyanaz a bolt és cikk, ugyanabból a PDF-ből vagy
+    ugyanarra az időszakra (javított ár, dátum, kicserélt PDF)."""
+    file, started = DATA / "history.db", DATA / "history.started"
+    if started.exists() and not file.exists():
+        raise RuntimeError(f"eltűnt a {file.name}; tedd vissza mentésből, vagy újrakezdéshez töröld: {started.name}")
+    offers = {}
+    for p in products:
+        ident = p["article"] or label(p).lower()
+        row = (p["store"], ident, p["dir"], p["from"], p["to"], p["until"], p["valid"], p["name"], p["brand"], p["size"],
+               p["article"], p["price"], p["price_unit"], p["unit_price"], p["app_price"], p["check"])
+        offers.setdefault((p["store"], ident), []).append(row)
+    with closing(sqlite3.connect(file)) as db, db:
+        # Csak a legelső alkalommal: egy kiürült fájlból így hiba lesz, nem üres történet.
+        if not started.exists():
+            db.execute(f"CREATE TABLE IF NOT EXISTS prices ({', '.join(f'[{c}]' for c in HISTORY)})")
+            db.execute("CREATE INDEX IF NOT EXISTS offer ON prices (store, ident)")
+        for key, rows in list(offers.items()):
+            # A dátum nélkülivé vált régi (kézzel bemásolt) újság nem írja felül a korábban kiolvasott dátumot.
+            if not any(r[3] for r in rows) and db.execute(
+                    "SELECT 1 FROM prices WHERE store = ? AND ident = ? AND dir = ? AND start IS NOT NULL",
+                    (*key, rows[0][2])).fetchone():
+                del offers[key]
+        # Előbb minden törlés, csak utána a beírás, hogy az új sorok ne essenek egymás áldozatául.
+        for key, rows in offers.items():
+            db.executemany('DELETE FROM prices WHERE store = ? AND ident = ? AND (dir = ? OR start = ? AND "until" IS ?)',
+                           [(*key, r[2], r[3], r[5]) for r in rows])
+        db.executemany(f"INSERT INTO prices VALUES ({', '.join('?' * len(HISTORY))})",
+                       [r for rows in offers.values() for r in rows])
+    started.touch()
+
+
 def publish(products, names, load_errors):
-    """Figyelt termékek és összehasonlítás, majd a felület adatfájlja. LOCK alatt hívandó."""
+    """Ártörténet, figyelt termékek és összehasonlítás, majd a felület adatfájlja. LOCK alatt hívandó."""
     errors = list(load_errors)
+    try:
+        save_history(products)
+    except Exception as e:
+        errors.append(f"Ártörténet: {e}")
     result = {"watch": [], "pairs": []}
     for kind, find in (("watch", find_watched), ("pairs", find_pairs)):
         try:
