@@ -237,12 +237,11 @@ function build(p, inOffers) {
 // Ugyanez a termék a többi boltban: boltonként a legolcsóbb, még megvehető ajánlat.
 function elsewhere(p) {
   const best = new Map();
-  for (const o of (pairOf.get(p) ?? []).filter(o => o.store !== p.store && buyable(o)).sort((a, b) => order(p, a) - order(p, b) || byPrice(a, b)))
+  for (const o of cheapest((pairOf.get(p) ?? []).filter(o => o.store !== p.store && buyable(o)), p.per?.[1]))
     if (!best.has(o.store)) best.set(o.store, o);
   return [...best.values()];
 }
 const buyable = p => live(p) && !(p.to < today);
-const order = (p, o) => o.per && o.per[1] === p.per?.[1] ? 0 : 1;
 
 function alternatives(p, others) {
   const b = el('button', 'm-2 mt-0 grid gap-1 rounded-xl bg-ink/5 p-2 text-left text-xs transition hover:bg-ink/10');
@@ -256,7 +255,7 @@ function alternatives(p, others) {
     b.append(row);
   }
   b.onclick = () => {
-    list = [p, ...pairOf.get(p).filter(o => o !== p && buyable(o))].sort(byPrice);
+    list = cheapest([p, ...pairOf.get(p).filter(o => o !== p && buyable(o))], p.per?.[1]);
     $('offers-title').textContent = name(p);
     $('offers-list').replaceChildren(...list.map((o, i) => {
       const c = build(o, true);
@@ -278,12 +277,17 @@ function per(p) {
   return p.per ? `${ft(Math.round(p.per[0]))}/${p.per[1]}` : p.unit_price;
 }
 
-// Előbb az azonos egységben mérhetők, egységár szerint.
-const byPrice = (a, b) => (a.per?.[1] ?? '~').localeCompare(b.per?.[1] ?? '~') || (a.per?.[0] ?? a.price) - (b.per?.[0] ?? b.price);
+// Darabár és kilós ár nem mérhető össze: elöl a legtöbb ajánlat közös egysége, azon belül a legolcsóbb egységár.
+function cheapest(items, unit) {
+  const count = Object.groupBy(items.filter(p => p.per), p => p.per[1]);
+  unit ??= ['kg', 'l', 'db'].reduce((a, b) => (count[b]?.length ?? 0) > (count[a]?.length ?? 0) ? b : a);
+  const group = p => !p.per ? 9 : p.per[1] === unit ? 0 : ['kg', 'l', 'db'].indexOf(p.per[1]) + 1;
+  return items.toSorted((a, b) => group(a) - group(b) || (a.per?.[0] ?? a.price) - (b.per?.[0] ?? b.price));
+}
 
 function sections() {
   if (view === 'all') return groups.map(g => ({ name: g, items: products.filter(p => p.group === g) }));
-  return data[view].map(s => ({ name: s.name, items: s.ids.map(n => products[n]).sort(byPrice) }));
+  return data[view].map(s => ({ name: s.name, items: cheapest(s.ids.map(n => products[n])) }));
 }
 
 // A most érvényes ajánlatok elöl, aztán a később indulók, végül a lejárt árúak; ezen belül egységár szerint.
