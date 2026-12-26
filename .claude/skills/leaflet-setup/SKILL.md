@@ -15,16 +15,14 @@ Goal: the user opens the page in a browser and sees products from this week's le
 
 ## 2. Sign in to Claude
 
-The program reads the leaflets with Claude, so the user needs a Claude subscription, or an API key with pay-as-you-go billing. Ask which one they have. New leaflets use up their quota or credit.
+The program reads the leaflets with Claude Code, so the user needs a Claude subscription. New leaflets use up its quota. Do not set up an API key.
 
 1. If there is no `.env`, copy `.env.example` to `.env`. Never overwrite an existing one.
-2. The user fills in one line of `.env` in their own editor:
-   - subscription: `CLAUDE_CODE_OAUTH_TOKEN`, printed by `claude setup-token`
-   - API key: `ANTHROPIC_API_KEY`, from the Claude Console
+2. The user runs `claude setup-token` and puts the token it prints after `CLAUDE_CODE_OAUTH_TOKEN=` in `.env`, in their own editor.
 
 The token is a password. Ask the user to run `claude setup-token` in a separate terminal, not through you, and not to paste the token into the chat. Do not print `.env` or run `docker compose config`, which shows its values. To check that a line is filled in without showing it:
 
-    grep -cE '^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=.+' .env
+    grep -cE '^CLAUDE_CODE_OAUTH_TOKEN=.+' .env
 
 If `claude` is not installed on the machine, the image has it: after the build, the user runs `docker compose run --rm leaflet claude setup-token`.
 
@@ -58,6 +56,6 @@ Finish by telling the user: the watch list is edited on the page, new leaflets a
 
 ## Problems
 
-- `HIBA ... claude:` in the log: sign-in, quota or credit. Run the tiny request from step 3 and read its message.
+- `HIBA ... claude:` in the log: sign-in or quota. Run the tiny request from step 3 and read its message.
 - One store fails and the others work: that store probably changed its site. Report it to the user; it does not affect the rest.
 - Never run `docker compose down -v` or delete the volumes without the user's explicit yes: that erases the watch list and the processed leaflets.

@@ -4,10 +4,10 @@ Letölti a Lidl, az ALDI, a SPAR, az INTERSPAR és a Penny friss akciós újság
 
 ## Telepítés Dockerrel (Linux, macOS, Windows)
 
-Kell hozzá Docker, és Claude-előfizetés vagy Anthropic API kulcs: az újságokat a Claude olvassa ki, a te keretedből.
+Kell hozzá Docker, és Claude-előfizetés: az újságokat a Claude Code olvassa ki, a te keretedből. API kulcs nem kell.
 
     git clone https://github.com/naturalmoods/leaflet-pdf-parser && cd leaflet-pdf-parser
-    cp .env.example .env      # töltsd ki az egyik sorát
+    cp .env.example .env      # írd bele a tokent, amit a `claude setup-token` ad
     docker compose up -d --build
 
 Utána: http://localhost:8123/. Az első feldolgozás percekig tart, a `docker compose logs -f` mutatja, hol jár.
