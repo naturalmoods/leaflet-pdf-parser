@@ -1,0 +1,17 @@
+services:
+  leaflet:
+    build: .
+    init: true
+    restart: unless-stopped
+    env_file: .env
+    # A felületen nincs belépés, ezért alapból csak erről a gépről érhető el.
+    ports: ["${BIND:-127.0.0.1}:${PORT:-8123}:8123"]
+    shm_size: 256m
+    volumes:
+      - data:/app/data
+      - pdfs:/app/pdfs
+      - ./groups.txt:/app/groups.txt:ro
+
+volumes:
+  data:
+  pdfs:

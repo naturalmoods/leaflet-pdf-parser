@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Friss újságok letöltése -> termékek árral -> figyelt és összehasonlított termékek -> böngészhető oldal.
 Használat: ./leaflet.py [--no-serve]   (--no-serve: egyszer frissít, aztán kilép)"""
-import hashlib, html, json, re, shutil, subprocess, sys, threading, time
+import hashlib, html, json, os, re, shutil, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -404,6 +404,8 @@ def serve():
         host, name = status["Self"]["TailscaleIPs"][0], status["Self"]["DNSName"].rstrip(".")
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         pass
+    # Konténerben minden címen figyelni kell; hogy honnan érhető el, azt a compose.yaml dönti el.
+    host = os.environ.get("LEAFLET_HOST") or host
     server = ThreadingHTTPServer((host, PORT), Handler)
     threading.Thread(target=refresh_forever, daemon=True).start()
     print(f"http://{name}:{PORT}/  (Ctrl+C: leállítás)")
