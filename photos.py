@@ -46,21 +46,24 @@ def images(pdf, page, out):
         # A szürke és egyszínnyomású képek árnyékok és maszkok, az egyszínűek fehér fedőlapok.
         real = [(r, l) for r, l in zip(places, layers) if not l[2]]
         real = [x for x, plain in zip(real, plain_ones([file[l[0]] for _, l in real])) if not plain]
-        found = []
+        found, cuts, marked = [], [], {}  # marked: a found sorszáma -> a fájl, amiből az ujjlenyomat készül
         for n, group in enumerate(tiles([r for r, _ in real])):
             parts = [real[i] for i in group]
             box = parts[0][0]
             for r, _ in parts:
                 box = union(box, r)
-            name, mark = None, ""
+            name = None
             if .003 < area(box) < .45 * ratio and all(upright(*p) for p in parts):
                 name = f"{page}-{n}.webp"
-                cut_out(box, [(r, file[l[0]], file.get(l[1])) for r, l in parts], out / name)
-                mark = thumb(out / name)
+                cuts += cut_out(box, [(r, file[l[0]], file.get(l[1])) for r, l in parts], out / name)
+                marked[n] = out / name
             elif len(parts) == 1 and area(box) < .45 * ratio:
-                mark = thumb(file[parts[0][1][0]])  # az elforgatott matrica (MySPAR-telefon) is felismerhető legyen
-            found.append((*box, mark, name))
-    return found
+                marked[n] = file[parts[0][1][0]]  # az elforgatott matrica (MySPAR-telefon) is felismerhető legyen
+            found.append((*box, name))
+        if cuts:
+            subprocess.run(["magick", *cuts, "null:"], capture_output=True, check=True)
+        marks = dict(zip(marked, thumbs(marked.values())))
+    return [(*box, marks.get(n, ""), name) for n, (*box, name) in enumerate(found)]
 
 
 def plain_ones(files):
@@ -93,10 +96,10 @@ def upright(place, layer):
 
 
 def cut_out(box, parts, target):
-    """A fotó rétegei egy átlátszó hátterű képen: a PDF saját maszkjával, a széle felőli fehér nélkül."""
+    """A `magick` argumentumai, amelyek a fotó rétegeit egy átlátszó hátterű képre teszik: a PDF saját maszkjával, a széle felőli fehér nélkül."""
     scale = 420 / max(box[2] - box[0], box[3] - box[1])
     size = lambda a, b: max(1, math.ceil((b - a) * scale))
-    command = ["magick", "-size", f"{size(box[0], box[2])}x{size(box[1], box[3])}", "xc:none"]
+    command = ["(", "-size", f"{size(box[0], box[2])}x{size(box[1], box[3])}", "xc:none"]
     for r, image, mask in parts:
         fit = f"{size(r[0], r[2])}x{size(r[1], r[3])}!"
         command += ["(", image, "-resize", fit]
@@ -104,14 +107,17 @@ def cut_out(box, parts, target):
             command += ["(", mask, "-resize", fit, ")", "-alpha", "off", "-compose", "CopyOpacity", "-composite"]
         command += [")", "-compose", "Over", "-geometry", f"+{round((r[0] - box[0]) * scale)}+{round((r[1] - box[1]) * scale)}", "-composite"]
     command += ["-bordercolor", "white", "-border", "1", "-fuzz", "2%", "-fill", "none", "-draw", "alpha 0,0 floodfill",
-                "-shave", "1x1", "-quality", "82", target]
-    subprocess.run(command, capture_output=True, check=True)
+                "-shave", "1x1", "-quality", "82", "-write", target, ")", "-delete", "0--1"]
+    return command
 
 
-def thumb(file):
-    """8x8-as szürke kicsinyítés: ugyanaz a matrica más méretben is felismerhető róla."""
-    return subprocess.run(["magick", file, "-background", "white", "-flatten", "-resize", "8x8!", "-colorspace", "gray", "-depth", "8", "gray:-"],
-                          capture_output=True, check=True).stdout.hex()
+def thumbs(files):
+    """Fájlonként 8x8-as szürke kicsinyítés: ugyanaz a matrica más méretben is felismerhető róla."""
+    if not files:
+        return []
+    flat = [a for f in files for a in ("(", f, "-background", "white", "-flatten", ")")]
+    raw = subprocess.run(["magick", *flat, "-resize", "8x8!", "-colorspace", "gray", "-depth", "8", "gray:-"], capture_output=True, check=True).stdout
+    return [raw[i:i + 64].hex() for i in range(0, len(raw), 64)]
 
 
 def decorations(pages):

@@ -1,13 +1,18 @@
 """Termékek kivágása a lapos oldalképekből (Penny). A .venv Pythonjával fut: cutout.py <pdf> <adatmappa> <oldal>...
-Az árbuborékot és a matricákat átfesti, a háttér leválasztása a rembg helyi modellje. Argumentum nélkül önellenőrzés."""
-import json, os, subprocess, sys, tempfile
+Az árbuborékot és a matricákat átfesti, a háttér leválasztása helyi modell (IS-Net). Argumentum nélkül önellenőrzés."""
+import hashlib, json, os, subprocess, sys, tempfile
 from pathlib import Path
+from urllib.request import urlopen
 
 import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
 from photos import RADIUS, cell, center, text_boxes, words
+
+MODEL = Path(__file__).parent / ".venv/model/models/isnet-general-use/isnet-general-use.onnx"
+MODEL_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx"
+MODEL_MD5 = "fc16ebd8b0c10d971d3513d564d01e29"
 
 
 def overlay(word_list, prices, page):
@@ -63,6 +68,31 @@ def clean(image, mask, alpha):
     return np.where(mask, 0, np.where(found & (alpha > 100), np.maximum(alpha, soft), soft)).astype(np.uint8)
 
 
+def load_model():
+    """Az első futás letölti a modellt (179 MB)."""
+    import onnxruntime
+    if not MODEL.exists():
+        print("Modell letöltése", flush=True)
+        with urlopen(MODEL_URL, timeout=60) as r:
+            data = r.read()
+        if hashlib.md5(data).hexdigest() != MODEL_MD5:
+            raise RuntimeError("hibásan jött le a modell")
+        MODEL.parent.mkdir(parents=True, exist_ok=True)
+        part = MODEL.with_suffix(".part")
+        part.write_bytes(data)
+        part.replace(MODEL)
+    return onnxruntime.InferenceSession(MODEL, providers=["CPUExecutionProvider"])
+
+
+def predict(session, image):
+    """A modell szerinti átlátszóság, 0..255, a kép méretében."""
+    small = np.asarray(Image.fromarray(image).resize((1024, 1024), Image.Resampling.LANCZOS))
+    pixels = (small / max(small.max(), 1e-6) - .5).astype(np.float32).transpose(2, 0, 1)[None]
+    found = session.run(None, {session.get_inputs()[0].name: pixels})[0][0, 0]
+    found = (found - found.min()) / (found.max() - found.min())
+    return np.array(Image.fromarray((found * 255).astype(np.uint8)).resize(image.shape[1::-1], Image.Resampling.LANCZOS))
+
+
 def page_image(pdf, page):
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(["pdfimages", "-j", "-f", page, "-l", page, pdf, f"{tmp}/i"], check=True)
@@ -86,7 +116,7 @@ def cut_page(pdf, out, page, session):
             continue
         painted = part.copy()
         painted[hidden] = background(part, hidden)
-        alpha = clean(part.astype(int), hidden, np.array(session.predict(Image.fromarray(painted))[0]))
+        alpha = clean(part.astype(int), hidden, predict(session, painted))
         if alpha is None:
             continue
         rows, columns = np.flatnonzero((alpha > 30).any(axis=1)), np.flatnonzero((alpha > 30).any(axis=0))
@@ -114,9 +144,7 @@ if __name__ == "__main__":
         check()
         sys.exit()
     os.nice(10)
-    os.environ.setdefault("U2NET_HOME", str(Path(__file__).parent / ".venv/model"))
-    from rembg import new_session
-    session = new_session("isnet-general-use", providers=["CPUExecutionProvider"])
+    session = load_model()
     failed = 0
     for number in sys.argv[3:]:
         try:

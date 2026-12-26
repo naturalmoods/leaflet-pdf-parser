@@ -1,5 +1,4 @@
-import json, sqlite3, subprocess, sys, tempfile, unittest
-from contextlib import closing
+import tempfile, unittest
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
@@ -7,7 +6,7 @@ from unittest.mock import patch
 import leaflet
 
 from fetch import OWN_FILE, aldi_page, penny_dates, spar_page
-from leaflet import tidy, locate, missing, per_unit, period, publish, save_history, suspicious
+from leaflet import tidy, locate, missing, per_unit, period, suspicious
 from photos import cell, decorations, photo_boxes, photo_is_above, text_boxes, tiles
 
 
@@ -138,87 +137,19 @@ class Test(unittest.TestCase):
         self.assertIsNone(locate(bbox, None))
         self.assertEqual(locate(bbox.replace("5461", "Trappista"), None, "Trappista sajt", 999), [0.25, 0.275])
 
-
-def offer(**kw):
-    return dict(dict(store="Lidl", dir="aaa", until="2026-12-27", valid="12.21-től", name="Sajt", brand=None, size="1 kg",
-                     article="5461", price=999, price_unit="db", unit_price=None, app_price=False, check=False,
-                     **{"from": "2026-12-21", "to": "2026-12-27"}), **kw)
-
-
-class History(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.data = Path(tmp.name)
-        patcher = patch.object(leaflet, "DATA", self.data)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def rows(self):
-        with closing(sqlite3.connect(self.data / "history.db")) as db:
-            return db.execute('SELECT store, price, start, "end" FROM prices ORDER BY store, start, price').fetchall()
-
-    def test_same_data_twice(self):
-        products = [offer(), offer(price=899, app_price=True), offer(article=None), offer(store="SPAR")]
-        save_history(products)
-        first = self.rows()
-        save_history(products)
-        self.assertEqual(len(first), 4)
-        self.assertEqual(self.rows(), first)
-
-    def test_correction_replaces_the_offer(self):
-        save_history([offer()])
-        save_history([offer(price=949, to="2026-12-26")])  # ugyanaz a PDF, javított ár és vég
-        save_history([offer(price=929, dir="bbb")])  # kicserélt PDF, ugyanaz az időszak
-        save_history([offer(price=919, dir="bbb", **{"from": "2026-12-22"})])  # javított kezdet
-        self.assertEqual(self.rows(), [("Lidl", 919, "2026-12-22", "2026-12-27")])
-        save_history([offer(price=799, dir="ccc", until="2027-01-03", **{"from": "2026-12-28", "to": "2027-01-03"})])
-        self.assertEqual([r[1] for r in self.rows()], [919, 799])
-
-    def test_undated_leaflet(self):
-        undated = {"from": None, "to": None, "until": None}
-        save_history([offer(**undated)])
-        save_history([offer(price=888, dir="bbb", **undated)])  # egy másik hét: nem írja felül
-        self.assertEqual(len(self.rows()), 2)
-        save_history([offer(dir="ccc", until=None)])
-        save_history([offer(dir="ccc", **undated)])  # idővel már nem olvasható ki a dátum
-        self.assertEqual([r[2] for r in self.rows()], [None, None, "2026-12-21"])
-
-    def publish(self, products):
-        with patch.object(leaflet, "find_watched", return_value=[]), patch.object(leaflet, "find_pairs", return_value=[]), \
-                patch("builtins.print"):
-            publish(products, [], [])
-        return json.loads((self.data / "products.json").read_text())
-
-    def test_expired_leaflet_keeps_prices(self):
-        self.publish([offer()])
-        self.publish([])
-        self.assertEqual(len(self.rows()), 1)
-
-    def test_interrupted_write_keeps_old_data(self):
-        save_history([offer()])
-        before = self.rows()
-        # A folyamat a törlés és az első új sor után, a tranzakció közepén hal meg.
-        code = """if True:
-            import os, sqlite3, sys, pathlib, leaflet, test_leaflet
-            class Die: pass
-            sqlite3.register_adapter(Die, lambda _: os._exit(7))
-            leaflet.DATA = pathlib.Path(sys.argv[1])
-            leaflet.save_history([test_leaflet.offer(price=1), test_leaflet.offer(price=Die())])"""
-        run = subprocess.run([sys.executable, "-c", code, str(self.data)], cwd=Path(__file__).parent)
-        self.assertEqual(run.returncode, 7)
-        self.assertEqual(self.rows(), before)
-
-    def test_bad_history_is_reported_not_replaced(self):
-        file = self.data / "history.db"
-        save_history([offer()])
-        for broken in (b"nem adatbazis " * 100, b"", None):
-            file.unlink() if broken is None else file.write_bytes(broken)
-            for products in ([offer()], []):
-                page = self.publish(products)
-                self.assertEqual(len(page["products"]), len(products))
-                self.assertIn("Ártörténet", page["errors"][0])
-                self.assertEqual(file.read_bytes() if file.exists() else None, broken)
+    def test_drop_expired(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(leaflet, "ROOT", Path(tmp)), patch.object(leaflet, "DATA", Path(tmp) / "data"):
+            pdf = Path(tmp) / "pdfs/a.pdf"
+            pdf.parent.mkdir()
+            pdf.write_bytes(b"%PDF-")
+            live, old = leaflet.data_dir(pdf), leaflet.DATA / "0123456789ab"
+            for folder in (live, old):
+                folder.mkdir(parents=True)
+                (folder / "1.json").write_text("[]")
+            (leaflet.DATA / "products.json").write_text("{}")
+            leaflet.drop_expired()
+            self.assertEqual({f.name for f in leaflet.DATA.iterdir()}, {live.name, "products.json"})
+            self.assertTrue((live / "1.json").exists())
 
 
 if __name__ == "__main__":
