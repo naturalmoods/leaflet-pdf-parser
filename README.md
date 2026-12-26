@@ -2,7 +2,19 @@
 
 Letölti a Lidl, az ALDI, a SPAR, az INTERSPAR és a Penny friss akciós újságját, kiszedi a termékeket és az árakat, és megmutatja, mi van benne abból, amit figyelsz.
 
-## Telepítés Dockerrel (Linux, macOS, Windows)
+## Telepítés AI-jal
+
+Másold be ezt a Claude Code-ba:
+
+```text
+Telepítsd a gépemre ezt a programot: https://github.com/naturalmoods/leaflet-pdf-parser
+Klónozd le, olvasd el a .claude/skills/leaflet-setup/SKILL.md fájlt, és menj végig a lépésein.
+A végén ellenőrizd, hogy tényleg működik, és add meg a címet, ahol megnyithatom.
+```
+
+Ha már klónoztad, a mappájában elég ennyi: `/leaflet-setup`.
+
+## Telepítés kézzel, Dockerrel (Linux, macOS, Windows)
 
 Kell hozzá Docker, és Claude-előfizetés: az újságokat a Claude Code olvassa ki, a te keretedből. API kulcs nem kell.
 
@@ -11,8 +23,6 @@ Kell hozzá Docker, és Claude-előfizetés: az újságokat a Claude Code olvass
     docker compose up -d --build
 
 Utána: http://localhost:8123/. Az első feldolgozás percekig tart, a `docker compose logs -f` mutatja, hol jár.
-
-**Claude Code-dal egyszerűbb:** indítsd el a klónozott mappában a `claude` parancsot, és írd be: `/leaflet-setup`. Végigvezet a telepítésen, és megnézi, hogy tényleg működik-e.
 
 A felületen nincs belépés, ezért alapból csak a saját gépedről érhető el. Más gépről a `.env` `BIND` sorával nyithatod meg, csak megbízható hálózaton.
 
