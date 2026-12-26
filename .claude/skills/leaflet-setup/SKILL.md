@@ -41,7 +41,7 @@ After changing `.env`, run `docker compose up -d` again; `restart` does not relo
 ## 4. Verify
 
 - `docker compose logs --tail 50 leaflet` shows downloads (`Letöltés:`) and then page progress. `HIBA` marks an error.
-- The first run takes minutes. It is ready when the log has a line like `812 termék, ellenőrizendő: ...`.
+- The first run can take more than half an hour, depending on the machine, and the page shows no products until it ends. Tell the user this up front. It is ready when the log has a line like `812 termék, ellenőrizendő: ...`.
 - Then `http://localhost:8123/products.json` answers 200. Give the user `http://localhost:8123/` (with their own port).
 - Penny photos are cut out in the background afterwards, roughly a quarter of an hour per leaflet. The page is usable meanwhile.
 
@@ -57,5 +57,6 @@ Finish by telling the user: the watch list is edited on the page, new leaflets a
 ## Problems
 
 - `HIBA ... claude:` in the log: sign-in or quota. Run the tiny request from step 3 and read its message.
+- SPAR or INTERSPAR fails with `403`: their site sometimes refuses automated downloads. The program tries again every 6 hours; do not try to get around the block.
 - One store fails and the others work: that store probably changed its site. Report it to the user; it does not affect the rest.
 - Never run `docker compose down -v` or delete the volumes without the user's explicit yes: that erases the watch list and the processed leaflets.
