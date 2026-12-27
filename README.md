@@ -35,7 +35,7 @@ Docker nélkül:
     ./leaflet.py              # felület, közben 6 óránként friss újságot keres
     ./leaflet.py --no-serve   # egyszeri frissítés
 
-- **Figyelt**: szabad szavas lista, a felületen szerkeszted (`watch.txt`).
+- **Figyelt**: szabad szavas lista, a felületen szerkeszted (`watch.txt`). A kártyák alján lévő csillag az általános terméknevet (pl. „tejcsokoládé”) veszi fel a listára, újabb koppintásra leveszi.
 - **Több boltban**: azonos jellegű termékek egységár szerint összehasonlítva.
 - **Minden termék**: csoportonként; a csoportok a `groups.txt`-ben vannak.
 - **Ma akciós** gomb: bármelyik nézetben csak az marad, aminek az akciója ma érvényes. Munkaszüneti napon a következő nyitvatartási napra vált, és ki is írja.

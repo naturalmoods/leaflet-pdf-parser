@@ -1,5 +1,9 @@
-import tempfile, unittest
+import json, tempfile, threading, time, unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import date
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -150,6 +154,100 @@ class Test(unittest.TestCase):
             leaflet.drop_expired()
             self.assertEqual({f.name for f in leaflet.DATA.iterdir()}, {live.name, "products.json"})
             self.assertTrue((live / "1.json").exists())
+
+    def test_classify_rebuilds_old_cache(self):
+        def ask(system, text, schema, model=None):
+            return [{"id": 0, "group": "Édesség", "generic": " Tejcsokoládé "}]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(leaflet, "ROOT", Path(tmp)), patch.object(leaflet, "DATA", Path(tmp)), \
+                patch.object(leaflet, "ask", ask), redirect_stdout(StringIO()):
+            (Path(tmp) / "groups.txt").write_text("Édesség: csoki\n")
+            (Path(tmp) / "groups.json").write_text(json.dumps({"lines": ["Édesség: csoki"], "map": {"Milka tejcsokoládé": "Egyéb"}}))
+            products = [dict(brand="Milka", name="tejcsokoládé")]
+            leaflet.classify(products)
+            self.assertEqual((products[0]["group"], products[0]["generic"]), ("Édesség", "tejcsokoládé"))
+            cache = json.loads((Path(tmp) / "groups.json").read_text())
+            self.assertEqual(cache["generic"], {"Milka tejcsokoládé": "tejcsokoládé"})
+
+
+class Watch(unittest.TestCase):
+    """POST /watch valódi kiszolgálón, AI-hívás nélkül."""
+    start = "Kávé\r\n  pezsgő 1500 Ft alatt  \nsör"  # CRLF, szóközök, záró sortörés nélkül
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.file = root / "watch.txt"
+        self.file.write_bytes(self.start.encode())
+        product = dict(brand=None, name="tej", size=None, price=1, store="Lidl", check=False)
+        (root / "products.json").write_text(json.dumps({"products": [product], "groups": [], "load_errors": []}))
+        self.ask = lambda *a: time.sleep(.05) or []
+        for p in (patch.object(leaflet, "ROOT", root), patch.object(leaflet, "DATA", root),
+                  patch.object(leaflet, "ask", lambda *a: self.ask(*a)), redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            p.__enter__()
+            self.addCleanup(p.__exit__, None, None, None)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), leaflet.Handler)
+        threading.Thread(target=server.serve_forever, args=(.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port, self.data = server.server_port, root / "products.json"
+
+    def post(self, body):
+        c = HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("POST", "/watch", body if isinstance(body, str) else json.dumps(body), {"Content-Type": "application/json"})
+        status = c.getresponse().status
+        c.close()
+        return status
+
+    def names(self):
+        return [w["name"] for w in json.loads(self.data.read_text())["watch"]]
+
+    def test_add_then_remove(self):
+        self.assertEqual(self.post({"add": "tej"}), 204)
+        self.assertEqual(self.file.read_bytes(), (self.start + "\ntej").encode())
+        self.assertEqual(self.post({"add": "Tej"}), 204)
+        self.assertEqual(self.file.read_bytes(), (self.start + "\ntej").encode())
+        self.assertEqual(self.post({"remove": "tej"}), 204)
+        self.assertEqual(self.file.read_bytes(), self.start.encode())
+        self.assertEqual(self.post({"remove": "kávé"}), 204)
+        self.assertEqual(self.file.read_bytes(), "  pezsgő 1500 Ft alatt  \nsör".encode())
+        self.file.write_bytes(b"a\n")
+        self.post({"add": "tej"})
+        self.assertEqual(self.file.read_bytes(), b"a\ntej\n")
+        self.post({"remove": "tej"})
+        self.assertEqual(self.file.read_bytes(), b"a\n")
+
+    def test_parallel_adds(self):
+        threads = [threading.Thread(target=self.post, args=({"add": n},)) for n in ("tej", "vaj")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(set(self.file.read_text().splitlines()[3:]), {"tej", "vaj"})
+        self.assertEqual(set(self.names()[3:]), {"tej", "vaj"})
+
+    def test_failed_save_rolls_back(self):
+        with patch.object(leaflet, "publish", side_effect=OSError("tele a lemez")):
+            for body in ({"add": "tej"}, {"remove": "sör"}, {"text": "más"}):
+                self.assertEqual(self.post(body), 500, body)
+                self.assertEqual(self.file.read_bytes(), self.start.encode(), body)
+
+    def test_failed_match_keeps_entries(self):
+        def fail(*a):
+            raise RuntimeError("elfogyott a keret")
+        self.ask = fail
+        self.assertEqual(self.post({"add": "tej"}), 204)
+        self.assertEqual(self.names(), ["Kávé", "pezsgő 1500 Ft alatt", "sör", "tej"])
+
+    def test_invalid_input(self):
+        for body in ({"add": ""}, {"add": "  "}, {"add": "a\nb"}, {"add": "a\u2028b"}, {"add": "x" * 101}, {"add": 5},
+                     {"add": None}, {"remove": ["sör"]}, {"add": "a", "remove": "b"}, {"other": "a"}, {}, [1], "nem json"):
+            self.assertEqual(self.post(body), 400, body)
+            self.assertEqual(self.file.read_bytes(), self.start.encode(), body)
+
+    def test_text_save(self):
+        self.assertEqual(self.post({"text": " a\nb \n\n"}), 204)
+        self.assertEqual(self.file.read_bytes(), b"a\nb\n")
 
 
 if __name__ == "__main__":
