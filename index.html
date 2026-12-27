@@ -344,6 +344,25 @@ function hiddenChanged() {
   (left[Math.min(index, left.length - 1)] ?? dialog?.querySelector('button') ?? $('views').querySelector('[aria-pressed=true]')).focus({ preventScroll: true });
 }
 
+async function readHidden() {
+  const r = await fetch('hidden.json', { cache: 'no-store' });
+  if (r.status === 404) return { groups: [], products: [] };
+  if (!r.ok) throw new Error(r.status);
+  const list = await r.json();
+  if (!Array.isArray(list?.groups) || !Array.isArray(list.products)) throw new Error('hibás lista');
+  return list;
+}
+
+// A máshol elrejtettek átvétele. A mentések sorában fut, így régebbi válasz nem írja felül az újabb állapotot.
+const loadHidden = () => hiding = hiding.then(async () => {
+  try {
+    saved = await readHidden();
+    hiddenChanged();
+  } catch {
+    // Háttérben nem sikerült: marad, ami volt.
+  }
+});
+
 function fillRestore() {
   const blocks = [];
   for (const [kind, title] of [['group', 'Csoportok'], ['product', 'Termékek']]) {
@@ -455,6 +474,7 @@ function adopt(next) {
     pairOf.clear();
     for (const s of data.pairs) for (const n of s.ids) if (!pairOf.has(products[n])) pairOf.set(products[n], s.ids.map(m => products[m]));
     made.clear();
+    if ($('offers').open) refreshOffers();
   }
   watched.clear();
   for (const w of data.watch) watched.add(w.name.toLocaleLowerCase('hu'));
@@ -468,6 +488,7 @@ function adopt(next) {
 let asked = 0, adopted = 0;
 async function sync() {
   const mine = ++asked;
+  loadHidden();
   // no-store: a Last-Modified csak másodperc pontosságú, két gyors mentésnél régi választ adhatna.
   const r = await fetch('products.json', { cache: 'no-store' });
   if (!r.ok) throw new Error(r.status);
@@ -523,6 +544,15 @@ function alternatives(p, others) {
     $('offers').showModal();
   };
   return b;
+}
+
+// Új adatoknál a nyitott ablak ugyanazt a terméket az új listából veszi; ha már nincs, bezárul.
+function refreshOffers() {
+  offered = products.find(p => p.key === offered.key && p.store === offered.store && pairOf.has(p));
+  if (!offered) return $('offers').close();
+  const buttons = () => [...$('offers-list').querySelectorAll('button')], index = buttons().indexOf(document.activeElement);
+  fillOffers();
+  buttons()[index]?.focus({ preventScroll: true });
 }
 
 function fillOffers() {
@@ -613,14 +643,9 @@ function open(i) {
 }
 
 try {
-  const r = await fetch('hidden.json', { cache: 'no-store' });
-  if (r.status !== 404) {
-    if (!r.ok) throw new Error(r.status);
-    saved = await r.json();
-  }
+  saved = await readHidden();
   applyHidden();
 } catch (error) {
-  saved = { groups: [], products: [] };
   say(`Az elrejtettek listája nem olvasható (${error.message}).`, true);
 }
 $('lines').value = '';
@@ -676,7 +701,9 @@ $('today').onclick = () => {
 filters();
 // Napokig nyitva hagyott lapon is a valódi mai nap számítson.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && new Date().toDateString() !== now.toDateString()) location.reload();
+  if (document.hidden) return;
+  if (new Date().toDateString() !== now.toDateString()) location.reload();
+  else loadHidden();
 });
 $('q').oninput = render;
 $('all').onclick = () => {
