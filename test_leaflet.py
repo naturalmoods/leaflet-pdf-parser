@@ -277,6 +277,23 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), self.start.encode())
         self.assertEqual(self.data.read_bytes(), before)
 
+    def test_rollback_needs_no_disk_space(self):
+        def publish_on_full_disk(*a):
+            full = patch.object(Path, "write_bytes", side_effect=OSError(28, "nincs hely"))
+            full.start()
+            self.addCleanup(full.stop)
+            raise OSError(28, "nincs hely")
+        with patch.object(leaflet, "publish", publish_on_full_disk):
+            self.assertEqual(self.post({"remove": "sör"}), 500)
+        self.assertEqual(self.file.read_bytes(), self.start.encode())
+        self.assertEqual({f.name for f in self.file.parent.iterdir()}, {"watch.txt", "products.json"})
+
+    def test_first_save_without_watch_file(self):
+        self.file.unlink()
+        self.assertEqual(self.post({"add": "tej"}), 204)
+        self.assertEqual(self.file.read_bytes(), b"tej\n")
+        self.assertEqual({f.name for f in self.file.parent.iterdir()} - {"watch.json"}, {"watch.txt", "products.json"})
+
     def test_blank_lines_survive(self):
         for start in ("sör\n\n", "sör\n\nbor", "sör\n  ", "\n"):
             added = leaflet.edit_watch(start, True, "tej")

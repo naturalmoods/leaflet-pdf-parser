@@ -496,8 +496,11 @@ $('edit').onsubmit = async e => {
     const r = await fetch('watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('lines').value, base: listed }) });
     if (r.status === 409) {
       const { lines } = await r.json();
-      await sync().catch(() => {});
+      // Itt nincs sync(): a products.json lehet frissebb is, régebbi is (kézzel írt watch.txt), a válasz viszont a fájlból jön.
       merge(lines);
+      watched.clear();
+      for (const line of lines) watched.add(lower(line));
+      paintStars();
       $('saving').textContent = 'A lista közben máshol megváltozott. A változás bekerült a mezőbe: nézd át, és ments újra.';
       button.disabled = false;
       return;

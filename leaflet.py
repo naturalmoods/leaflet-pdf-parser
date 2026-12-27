@@ -343,10 +343,13 @@ def write_atomic(file, data):
     # Dockerben a watch.txt a data kötetre mutató link: a célfájlt kell cserélni, nem a linket.
     real = file.resolve()
     part = real.with_name(real.name + ".part")
-    part.write_bytes(data)
-    if real.exists():
-        shutil.copymode(real, part)
-    part.replace(real)
+    try:
+        part.write_bytes(data)
+        if real.exists():
+            shutil.copymode(real, part)
+        part.replace(real)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def edit_watch(text, add, name):
@@ -432,12 +435,21 @@ class Handler(SimpleHTTPRequestHandler):
                 if not conflict:
                     new = value + "\n" if key == "text" else edit_watch(old.decode(), key == "add", value)
                     last = json.loads((DATA / "products.json").read_text())
-                    write_atomic(file, new.encode())
+                    # A régi tartalom előre lemezre kerül: tele lemeznél a visszaállítás csak átnevezés lehet.
+                    real = file.resolve()
+                    backup = real.with_name(real.name + ".bak")
                     try:
-                        publish(last["products"], last["groups"], last["load_errors"])
-                    except Exception:
-                        write_atomic(file, old)
-                        raise
+                        write_atomic(backup, old)
+                        if real.exists():
+                            shutil.copymode(real, backup)
+                        write_atomic(file, new.encode())
+                        try:
+                            publish(last["products"], last["groups"], last["load_errors"])
+                        except Exception:
+                            backup.replace(real)
+                            raise
+                    finally:
+                        backup.unlink(missing_ok=True)
         except Exception as e:
             print(f"HIBA figyelőlista: {e}", file=sys.stderr)
             return self.send_error(500)
