@@ -38,6 +38,7 @@ Docker nélkül:
 - **Figyelt**: szabad szavas lista, a felületen szerkeszted (`watch.txt`). A kártyák alján lévő csillag az általános terméknevet (pl. „tejcsokoládé”) veszi fel a listára, újabb koppintásra leveszi.
 - **Több boltban**: azonos jellegű termékek egységár szerint összehasonlítva.
 - **Minden termék**: csoportonként; a csoportok a `groups.txt`-ben vannak.
+- **Elrejtés**: ami nem érdekel, azt a kártyájáról vagy a teljes csoportot a fejlécéből elrejtheted; minden eszközödön rejtve marad (`data/hidden.json`), az **Elrejtettek** gombbal hozható vissza.
 - **Ma akciós** gomb: bármelyik nézetben csak az marad, aminek az akciója ma érvényes. Munkaszüneti napon a következő nyitvatartási napra vált, és ki is írja.
 - **Máshol is kapható**: a kártya alján a többi bolt ára; rákattintva az összes ajánlat egymás mellett.
 

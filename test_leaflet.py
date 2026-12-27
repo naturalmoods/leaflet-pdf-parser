@@ -315,5 +315,108 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), b"a\nb\n")
 
 
+class Hidden(unittest.TestCase):
+    """POST /hidden valódi kiszolgálón, AI-hívás nélkül."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.file = self.root / "hidden.json"
+        for p in (patch.object(leaflet, "ROOT", self.root), patch.object(leaflet, "DATA", self.root),
+                  patch.object(leaflet, "ask", side_effect=AssertionError("AI-hívás")), redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            p.__enter__()
+            self.addCleanup(p.__exit__, None, None, None)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), leaflet.Handler)
+        threading.Thread(target=server.serve_forever, args=(.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_port
+
+    def post(self, body, content_type="application/json"):
+        c = HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("POST", "/hidden", body if isinstance(body, str) else json.dumps(body), {"Content-Type": content_type})
+        status = c.getresponse().status
+        c.close()
+        return status
+
+    def hidden(self):
+        state = leaflet.read_hidden()
+        return state["groups"], [p["key"] for p in state["products"]]
+
+    def test_hide_then_restore(self):
+        self.assertEqual(self.post({"group": "Édesség", "hidden": True}), 200)
+        self.assertEqual(self.post({"product": "milka tejcsokoládé", "name": "Milka tejcsokoládé", "hidden": True}), 200)
+        self.assertEqual(self.post({"group": "Édesség", "hidden": True}), 200)
+        self.assertEqual(self.hidden(), (["Édesség"], ["milka tejcsokoládé"]))
+        self.assertEqual(self.post({"product": "MILKA  Tejcsokoládé *", "name": "x", "hidden": False}), 200)
+        self.assertEqual(self.post({"group": "Édesség", "hidden": False}), 200)
+        self.assertEqual(self.hidden(), ([], []))
+
+    def test_stays_hidden_after_new_data(self):
+        def published(*products):
+            leaflet.publish([dict(p, check=False) for p in products], [], [])
+            return json.loads((self.root / "products.json").read_text())["products"]
+        (self.root / "watch.txt").write_text("")
+        with patch.object(leaflet, "find_pairs", return_value=[]):
+            first, = published(dict(brand="Milka", name="tejcsokoládé", store="Lidl"))
+            self.assertEqual(self.post({"product": first["key"], "name": "Milka tejcsokoládé", "hidden": True}), 200)
+            later = published(dict(brand=None, name="tej", store="Lidl"),
+                              dict(brand="MILKA", name="Milka  TEJCSOKOLÁDÉ*", store="ALDI"))
+        self.assertEqual([p["key"] in self.hidden()[1] for p in later], [False, True])
+
+    def test_old_products_get_keys(self):
+        (self.root / "products.json").write_text(json.dumps({"products": [dict(brand="Milka", name="Tej *")]}))
+        leaflet.add_keys()
+        self.assertEqual(json.loads((self.root / "products.json").read_text())["products"][0]["key"], "milka tej")
+
+    def test_parallel_hides(self):
+        write = leaflet.write_atomic
+
+        def slow(*a):
+            time.sleep(.05)
+            write(*a)
+        with patch.object(leaflet, "write_atomic", slow), leaflet.LOCK:  # a figyelőlista mentése közben is megy
+            threads = [threading.Thread(target=self.post, args=({"group": g, "hidden": True},)) for g in "abcd"]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+        self.assertEqual(sorted(self.hidden()[0]), list("abcd"))
+
+    def test_failed_write_keeps_file(self):
+        self.post({"group": "a", "hidden": True})
+        before = self.file.read_bytes()
+        with patch.object(Path, "replace", side_effect=OSError(28, "nincs hely")):
+            self.assertEqual(self.post({"group": "b", "hidden": True}), 500)
+        self.assertEqual(self.file.read_bytes(), before)
+        self.assertEqual([f.name for f in self.root.iterdir()], ["hidden.json"])
+
+    def test_invalid_input(self):
+        ok = {"product": "tej", "name": "Tej", "hidden": True}
+        for body in ({}, [1], 5, "nem json", {"group": "a"}, {"group": "", "hidden": True}, {"group": "a\nb", "hidden": True},
+                     {"group": "a", "hidden": 1}, {"group": 5, "hidden": True}, {"group": "a", "product": "b", "hidden": True},
+                     {"product": "tej", "hidden": True}, dict(ok, product="*"), dict(ok, name="x" * 301), dict(ok, name=None),
+                     dict(ok, extra=1), dict(ok, product="\ud800")):
+            self.assertEqual(self.post(body), 400, body)
+        self.assertEqual(self.post(ok, "text/plain"), 400)
+        self.assertFalse(self.file.exists())
+        self.assertEqual(self.post(ok), 200)
+
+    def test_corrupt_file_is_not_overwritten(self):
+        for broken in (b"{nem json", b"[]", b'{"groups": "a", "products": []}', b'{"groups": [], "products": ["a"]}'):
+            self.file.write_bytes(broken)
+            self.assertEqual(self.post({"group": "a", "hidden": True}), 500, broken)
+            self.assertEqual(self.file.read_bytes(), broken)
+
+    def test_survives_drop_expired(self):
+        self.post({"group": "a", "hidden": True})
+        (self.root / "pdfs").mkdir()
+        (self.root / "0123456789ab").mkdir()
+        leaflet.drop_expired()
+        self.assertEqual(self.hidden(), (["a"], []))
+        self.assertFalse((self.root / "0123456789ab").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

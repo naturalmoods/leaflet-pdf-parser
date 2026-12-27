@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Friss újságok letöltése -> termékek árral -> figyelt és összehasonlított termékek -> böngészhető oldal.
 Használat: ./leaflet.py [--no-serve]   (--no-serve: egyszer frissít, aztán kilép)"""
-import hashlib, html, json, os, re, shutil, subprocess, sys, threading, time
+import hashlib, html, json, os, re, shutil, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -291,6 +291,50 @@ def label(p):
     return " ".join((p["name"] if p["name"].lower().startswith(brand.lower()) else f"{brand} {p['name']}").split())
 
 
+def product_key(name):
+    """Elrejtéskor ez azonosítja a terméket: bolttól, kiszereléstől, kis- és nagybetűtől és záró csillagtól függetlenül."""
+    return " ".join(name.split()).rstrip("* ").casefold()
+
+
+def add_keys():
+    """A régebbi products.json termékein még nincs kulcs, a lapnak pedig az első frissítés előtt is kell."""
+    file = DATA / "products.json"
+    if not file.exists():
+        return
+    data = json.loads(file.read_bytes())
+    for p in data["products"]:
+        p["key"] = product_key(label(p))
+    write_atomic(file, json.dumps(data, ensure_ascii=False, indent=1).encode())
+
+
+def read_hidden():
+    """Hibás fájlnál kivételt dob, hogy a következő elrejtés ne írja felül."""
+    file = DATA / "hidden.json"
+    if not file.exists():
+        return {"groups": [], "products": []}
+    state = json.loads(file.read_bytes())
+    if not (isinstance(state, dict) and isinstance(state.get("groups"), list) and isinstance(state.get("products"), list)
+            and all(isinstance(g, str) for g in state["groups"])
+            and all(isinstance(p, dict) and isinstance(p.get("key"), str) and isinstance(p.get("name"), str) for p in state["products"])):
+        raise ValueError("hibás hidden.json")
+    return state
+
+
+def edit_hidden(body):
+    """Egy csoport vagy termék elrejtése, illetve visszahozása a lemezen lévő aktuális listában."""
+    with HIDDEN_LOCK:
+        state = read_hidden()
+        if "group" in body:
+            kind, item = "groups", body["group"]
+            rest = [g for g in state[kind] if g != item]
+        else:
+            kind, item = "products", {"key": product_key(body["product"]), "name": body["name"]}
+            rest = [p for p in state[kind] if p["key"] != item["key"]]
+        state[kind] = rest + [item] if body["hidden"] else rest
+        write_atomic(DATA / "hidden.json", json.dumps(state, ensure_ascii=False, indent=1).encode())
+    return state
+
+
 def classify(products):
     lines = [l.strip() for l in (ROOT / "groups.txt").read_text().splitlines()]
     lines = [l for l in lines if l and not l.startswith("#")]
@@ -412,8 +456,10 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         # A JSON-típus megkövetelése kizárja, hogy idegen weboldal küldjön ide kérést.
         size = int(self.headers.get("Content-Length") or 0)
-        if self.path != "/watch" or self.headers.get_content_type() != "application/json" or not 0 < size < 20000:
+        if self.path not in ("/watch", "/hidden") or self.headers.get_content_type() != "application/json" or not 0 < size < 20000:
             return self.send_error(400)
+        if self.path == "/hidden":
+            return self.post_hidden(self.rfile.read(size))
         try:
             body = json.loads(self.rfile.read(size))
             # base: az a lista, amelyből a teljes mentés szövege készült.
@@ -455,8 +501,30 @@ class Handler(SimpleHTTPRequestHandler):
         if not conflict:
             self.send_response(204)
             return self.end_headers()
-        reply = json.dumps({"lines": current}).encode()
-        self.send_response(409)
+        self.send_json(409, {"lines": current})
+
+    def post_hidden(self, raw):
+        try:
+            body = json.loads(raw)
+            names = {"group"} if "group" in body else {"product", "name"}
+            if set(body) != names | {"hidden"} or not isinstance(body["hidden"], bool):
+                raise ValueError("mezők")
+            for value in (body[n] for n in names):
+                if not (isinstance(value, str) and product_key(value) and len(value) <= 300
+                        and not any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in value)):
+                    raise ValueError("érték")
+        except (ValueError, KeyError, TypeError):
+            return self.send_error(400)
+        try:
+            state = edit_hidden(body)
+        except Exception as e:
+            print(f"HIBA elrejtés: {e}", file=sys.stderr)
+            return self.send_error(500)
+        self.send_json(200, state)
+
+    def send_json(self, status, data):
+        reply = json.dumps(data).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
@@ -479,6 +547,10 @@ def serve():
         pass
     # Konténerben minden címen figyelni kell; hogy honnan érhető el, azt a compose.yaml dönti el.
     host = os.environ.get("LEAFLET_HOST") or host
+    try:
+        add_keys()
+    except Exception as e:
+        print(f"HIBA products.json: {e}", file=sys.stderr, flush=True)
     server = ThreadingHTTPServer((host, PORT), Handler)
     threading.Thread(target=refresh_forever, daemon=True).start()
     print(f"http://{name}:{PORT}/  (Ctrl+C: leállítás)")
@@ -518,6 +590,8 @@ def load(errors):
 def publish(products, names, load_errors):
     """Figyelt termékek és összehasonlítás, majd a felület adatfájlja. LOCK alatt hívandó."""
     errors = list(load_errors)
+    for p in products:
+        p["key"] = product_key(label(p))
     # Hibás párosításnál is látszanak a tételek, különben a felület üres listát mutatna és menthetne vissza.
     result = {"watch": [{"name": l, "ids": []} for l in watch_lines()], "pairs": []}
     for kind, find in (("watch", find_watched), ("pairs", find_pairs)):
@@ -537,6 +611,8 @@ def publish(products, names, load_errors):
 
 
 LOCK = threading.Lock()
+# Külön zár: az elrejtés ne várjon a figyelőlista mentésének fél perces AI-hívására.
+HIDDEN_LOCK = threading.Lock()
 
 
 def drop_expired():
