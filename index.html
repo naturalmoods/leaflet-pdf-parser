@@ -474,7 +474,8 @@ function adopt(next) {
     pairOf.clear();
     for (const s of data.pairs) for (const n of s.ids) if (!pairOf.has(products[n])) pairOf.set(products[n], s.ids.map(m => products[m]));
     made.clear();
-    if ($('offers').open) refreshOffers();
+    // A nyitott ablak még a régi termékekből áll.
+    $('offers').close();
   }
   watched.clear();
   for (const w of data.watch) watched.add(w.name.toLocaleLowerCase('hu'));
@@ -544,15 +545,6 @@ function alternatives(p, others) {
     $('offers').showModal();
   };
   return b;
-}
-
-// Új adatoknál a nyitott ablak ugyanazt a terméket az új listából veszi; ha már nincs, bezárul.
-function refreshOffers() {
-  offered = products.find(p => p.key === offered.key && p.store === offered.store && pairOf.has(p));
-  if (!offered) return $('offers').close();
-  const buttons = () => [...$('offers-list').querySelectorAll('button')], index = buttons().indexOf(document.activeElement);
-  fillOffers();
-  buttons()[index]?.focus({ preventScroll: true });
 }
 
 function fillOffers() {
