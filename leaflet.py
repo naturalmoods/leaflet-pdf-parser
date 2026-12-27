@@ -39,6 +39,7 @@ price_unit = what the price is for: db, kg, csomag, ... unit_price = printed pri
 article = article number(s) as printed. valid = the validity text that applies to this product, dates included; if the page has several periods, only the one printed above the product's column or section. Unknown = null."""
 
 CLASSIFY = """You sort Hungarian supermarket products into the user's product groups. Each input line is `id<TAB>product`. Return every id once, with the exact group name that fits best, or "%s" if none fits.
+Also return generic: the short Hungarian word or phrase a shopper would write on a shopping list for this kind of product. Lowercase, no brand or product line name, no size or pack, no flavour list, no "többféle" ("Milka tejcsokoládé" -> "tejcsokoládé", "KÁVÉ classic" -> "kávé").
 Groups (name: what belongs there):
 %s"""
 
@@ -296,22 +297,25 @@ def classify(products):
     names = [l.split(":")[0].strip() for l in lines] + [OTHER]
     cache_file = DATA / "groups.json"
     cache = json.loads(cache_file.read_text()) if cache_file.exists() else {}
-    if cache.get("lines") != lines:
-        cache = {"lines": lines, "map": {}}
+    if cache.get("lines") != lines or "generic" not in cache:
+        cache = {"lines": lines, "map": {}, "generic": {}}
     todo = sorted({label(p) for p in products} - cache["map"].keys())
-    schema = list_schema({"id": {"type": "integer"}, "group": {"type": "string", "enum": names}})
+    schema = list_schema({"id": {"type": "integer"}, "group": {"type": "string", "enum": names},
+                          "generic": {"type": "string"}})
 
     def batch(chunk):
         text = "\n".join(f"{i}\t{t}" for i, t in enumerate(chunk))
         for a in ask(CLASSIFY % (OTHER, "\n".join(lines)), text, schema):
             if 0 <= a["id"] < len(chunk):
                 cache["map"][chunk[a["id"]]] = a["group"]
+                cache["generic"][chunk[a["id"]]] = " ".join(a["generic"].split()).lower()
 
     chunks = [todo[i:i + 60] for i in range(0, len(todo), 60)]
     failed = run_all("Csoportosítás", [(f"csoportosítás {i}", lambda c=c: batch(c)) for i, c in enumerate(chunks, 1)])
     cache_file.write_text(json.dumps(cache, ensure_ascii=False, indent=1))
     for p in products:
         p["group"] = cache["map"].get(label(p), OTHER)
+        p["generic"] = cache["generic"].get(label(p), "")
     return names, failed
 
 
@@ -327,8 +331,41 @@ def cached_ask(kind, system, text, schema):
     return items
 
 
+def entries(text):
+    return [l.strip() for l in text.splitlines() if l.strip()]
+
+
 def watch_lines():
-    return [l.strip() for l in (ROOT / "watch.txt").read_text().splitlines() if l.strip()]
+    return entries((ROOT / "watch.txt").read_text())
+
+
+def write_atomic(file, data):
+    # Dockerben a watch.txt a data kötetre mutató link: a célfájlt kell cserélni, nem a linket.
+    real = file.resolve()
+    part = real.with_name(real.name + ".part")
+    try:
+        part.write_bytes(data)
+        if real.exists():
+            shutil.copymode(real, part)
+        part.replace(real)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def edit_watch(text, add, name):
+    """Egy tétel felvétele vagy törlése; a többi sor bájtra pontosan marad."""
+    rows = text.splitlines(keepends=True)
+    kept = [r for r in rows if r.strip().casefold() != name.casefold()]
+    # Ha az utolsó sor végén nem volt sortörés, felvétel és törlés után se legyen.
+    open_end = bool(rows) and not rows[-1].endswith(("\n", "\r"))
+    if add:
+        if len(kept) < len(rows):
+            return text
+        return f"{text}\n{name}" if open_end else f"{text}{name}\n"
+    # Üres sorról nem vesszük le a sortörést, mert azzal maga a sor tűnne el.
+    if open_end and kept and kept[-1] != rows[-1] and kept[-1].rstrip("\r\n"):
+        kept[-1] = kept[-1].rstrip("\r\n")
+    return "".join(kept)
 
 
 def find_watched(products):
@@ -378,16 +415,52 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path != "/watch" or self.headers.get_content_type() != "application/json" or not 0 < size < 20000:
             return self.send_error(400)
         try:
-            text = json.loads(self.rfile.read(size))["text"]
+            body = json.loads(self.rfile.read(size))
+            # base: az a lista, amelyből a teljes mentés szövege készült.
+            base = body.pop("base", None)
+            (key, value), = body.items()
+            value = value.strip()
+            if base is not None and not (key == "text" and isinstance(base, str)):
+                raise ValueError("base")
+            if key != "text" and not (key in ("add", "remove") and 0 < len(value) <= 100 and value.isprintable()):
+                raise ValueError(key)
+        except (ValueError, AttributeError, TypeError):
+            return self.send_error(400)
+        try:
             with LOCK:
-                (ROOT / "watch.txt").write_text(text.strip() + "\n")
-                last = json.loads((DATA / "products.json").read_text())
-                publish(last["products"], last["groups"], last["load_errors"])
+                file = ROOT / "watch.txt"
+                old = file.read_bytes() if file.exists() else b""
+                current = entries(old.decode())
+                conflict = base is not None and entries(base) != current
+                if not conflict:
+                    new = value + "\n" if key == "text" else edit_watch(old.decode(), key == "add", value)
+                    last = json.loads((DATA / "products.json").read_text())
+                    # A régi tartalom előre lemezre kerül: tele lemeznél a visszaállítás csak átnevezés lehet.
+                    real = file.resolve()
+                    backup = real.with_name(real.name + ".bak")
+                    write_atomic(backup, old)
+                    if real.exists():
+                        shutil.copymode(real, backup)
+                    try:
+                        write_atomic(file, new.encode())
+                        publish(last["products"], last["groups"], last["load_errors"])
+                    except Exception:
+                        # Ha ez sem sikerül, a .bak megmarad, benne a régi lista.
+                        backup.replace(real)
+                        raise
+                    backup.unlink()
         except Exception as e:
             print(f"HIBA figyelőlista: {e}", file=sys.stderr)
             return self.send_error(500)
-        self.send_response(204)
+        if not conflict:
+            self.send_response(204)
+            return self.end_headers()
+        reply = json.dumps({"lines": current}).encode()
+        self.send_response(409)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(reply)))
         self.end_headers()
+        self.wfile.write(reply)
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
@@ -445,20 +518,22 @@ def load(errors):
 def publish(products, names, load_errors):
     """Figyelt termékek és összehasonlítás, majd a felület adatfájlja. LOCK alatt hívandó."""
     errors = list(load_errors)
-    result = {"watch": [], "pairs": []}
+    # Hibás párosításnál is látszanak a tételek, különben a felület üres listát mutatna és menthetne vissza.
+    result = {"watch": [{"name": l, "ids": []} for l in watch_lines()], "pairs": []}
     for kind, find in (("watch", find_watched), ("pairs", find_pairs)):
         try:
             result[kind] = find(products)
         except Exception as e:
             errors.append(f"{'Figyelt termékek' if kind == 'watch' else 'Összehasonlítás'}: {e}")
     result.update(groups=names, products=products, errors=errors, load_errors=load_errors, updated=time.strftime("%Y-%m-%d %H:%M"))
-    part = DATA / "products.part"
-    part.write_text(json.dumps(result, ensure_ascii=False, indent=1))
-    part.replace(DATA / "products.json")
     print(f"{len(products)} termék, ellenőrizendő: {sum(p['check'] for p in products)}, "
           f"mindkét boltban: {len(result['pairs'])}", flush=True)
     for e in errors:
         print("HIBA", e, file=sys.stderr, flush=True)
+    # A csere az utolsó lépés: ha bármi előtte hibázik, a products.json a régi marad.
+    part = DATA / "products.part"
+    part.write_text(json.dumps(result, ensure_ascii=False, indent=1))
+    part.replace(DATA / "products.json")
 
 
 LOCK = threading.Lock()
