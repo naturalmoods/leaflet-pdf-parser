@@ -241,9 +241,47 @@ class Watch(unittest.TestCase):
 
     def test_invalid_input(self):
         for body in ({"add": ""}, {"add": "  "}, {"add": "a\nb"}, {"add": "a\u2028b"}, {"add": "x" * 101}, {"add": 5},
-                     {"add": None}, {"remove": ["sör"]}, {"add": "a", "remove": "b"}, {"other": "a"}, {}, [1], "nem json"):
+                     {"add": None}, {"remove": ["sör"]}, {"add": "a", "remove": "b"}, {"other": "a"}, {}, [1], "nem json",
+                     {"add": "a", "base": ""}, {"text": "a", "base": 5}):
             self.assertEqual(self.post(body), 400, body)
             self.assertEqual(self.file.read_bytes(), self.start.encode(), body)
+
+    def test_stale_text_save_conflicts(self):
+        base = "\n".join(leaflet.watch_lines())
+        self.assertEqual(self.post({"add": "tej"}), 204)
+        after = self.file.read_bytes()
+        self.assertEqual(self.post({"text": "kávé", "base": base}), 409)
+        self.assertEqual(self.file.read_bytes(), after)
+        self.assertEqual(self.post({"text": "kávé", "base": base + "\ntej"}), 204)
+        self.assertEqual(self.file.read_bytes(), "kávé\n".encode())
+
+    def test_symlinked_file_is_replaced_at_its_target(self):
+        target = self.file.parent / "volume" / "watch.txt"
+        target.parent.mkdir()
+        self.file.rename(target)
+        self.file.symlink_to(target)
+        inode = target.stat().st_ino
+        self.assertEqual(self.post({"add": "tej"}), 204)
+        self.assertTrue(self.file.is_symlink())
+        self.assertEqual(target.read_bytes(), (self.start + "\ntej").encode())
+        # Új fájl került a helyére, nem helyben íródott felül.
+        self.assertNotEqual(target.stat().st_ino, inode)
+
+    def test_failing_print_leaves_no_phantom_entry(self):
+        def fail_summary(*a, **kw):
+            if "termék" in str(a[0]):
+                raise OSError("eltört a kimenet")
+        before = self.data.read_bytes()
+        with patch.object(leaflet, "print", fail_summary, create=True):
+            self.assertEqual(self.post({"add": "tej"}), 500)
+        self.assertEqual(self.file.read_bytes(), self.start.encode())
+        self.assertEqual(self.data.read_bytes(), before)
+
+    def test_blank_lines_survive(self):
+        for start in ("sör\n\n", "sör\n\nbor", "sör\n  ", "\n"):
+            added = leaflet.edit_watch(start, True, "tej")
+            self.assertEqual(leaflet.edit_watch(added, False, "tej"), start, repr(start))
+        self.assertEqual(leaflet.edit_watch("sör\n\ntej", False, "tej"), "sör\n\n")
 
     def test_text_save(self):
         self.assertEqual(self.post({"text": " a\nb \n\n"}), 204)

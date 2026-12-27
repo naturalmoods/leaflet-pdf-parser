@@ -42,14 +42,13 @@
   </form>
   <div id="list"></div>
 </main>
-<p id="toast" role="status" class="fixed inset-x-4 bottom-4 z-20 mx-auto w-fit rounded-2xl bg-ink px-4 py-3 font-medium text-paper shadow-lg empty:hidden"></p>
+<p id="toast" role="status" popover="manual" class="inset-x-4 top-auto bottom-4 mx-auto my-0 w-fit rounded-2xl border-0 bg-ink px-4 py-3 font-medium text-paper shadow-lg"></p>
 <dialog id="offers" closedby="any" aria-labelledby="offers-title" class="pop m-auto max-h-[92dvh] w-[min(96vw,64rem)] max-w-none overflow-auto rounded-3xl bg-paper p-4 text-ink sm:p-6">
   <div class="mb-4 flex items-start gap-3">
     <div class="min-w-0 flex-1"><h2 id="offers-title" class="text-xl font-semibold tracking-tight"></h2><p class="mt-1 text-muted">A legolcsóbb egységárú elöl. A képre kattintva az újság oldala nyílik meg.</p></div>
     <button id="offers-close" aria-label="Bezárás" class="grid size-10 shrink-0 place-items-center rounded-full border border-line transition hover:bg-ink hover:text-paper"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div>
   <div id="offers-list" class="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] sm:gap-4"></div>
-  <p id="offers-status" role="status" class="sticky bottom-0 mx-auto mt-3 w-fit rounded-2xl bg-ink px-4 py-3 font-medium text-paper shadow-lg empty:hidden"></p>
 </dialog>
 <dialog id="view" closedby="any" aria-labelledby="title" class="pop m-auto h-[96dvh] max-h-none w-[min(96vw,70rem)] max-w-none grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3 rounded-3xl bg-surface p-3 text-ink open:grid">
   <div class="flex items-center gap-2">
@@ -256,10 +255,20 @@ function star(generic) {
   return s;
 }
 
+const toast = $('toast');
+// A modális ablak minden mást eltakar és letilt, ezért az üzenet a legfelső nyitott ablakba költözik, a felső rétegbe.
+function placeToast() {
+  toast.hidePopover();
+  ([...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body).append(toast);
+  if (toast.textContent) toast.showPopover();
+}
+for (const d of document.querySelectorAll('dialog')) new MutationObserver(placeToast).observe(d, { attributeFilter: ['open'] });
+
 let hideToast;
 function say(text, stays) {
   clearTimeout(hideToast);
-  $('toast').textContent = $('offers-status').textContent = text;
+  toast.textContent = text;
+  placeToast();
   if (!stays) hideToast = setTimeout(() => say('', true), 4000);
 }
 
@@ -276,7 +285,10 @@ async function send(generic, op) {
     const r = await fetch('watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ [op.on ? 'add' : 'remove']: generic }) });
     if (!r.ok) throw new Error(r.status);
     watched[op.on ? 'add' : 'delete'](generic);
-    editLines(generic, op.on);
+    // Ha a lap frissítése nem sikerülne, a szövegmező akkor is kövesse a mentést.
+    const names = listed ? listed.split('\n') : [], others = names.filter(n => lower(n) !== generic);
+    if (!op.on) merge(others);
+    else if (others.length === names.length) merge([...names, generic]);
     try {
       await sync();
       const failed = data.errors.find(e => e.startsWith('Figyelt termékek'));
@@ -292,17 +304,29 @@ async function send(generic, op) {
   paintStars();
 }
 
-// A mentett változás a szövegmezőbe is bekerül, a még el nem mentett gépelés és a kurzor megtartásával.
-function editLines(generic, on) {
-  const box = $('lines'), clean = box.value === listed, rows = box.value.split('\n');
-  const same = row => row.trim().toLocaleLowerCase('hu') === generic;
-  if (on && !rows.some(same)) box.setRangeText((box.value && !box.value.endsWith('\n') ? '\n' : '') + generic, box.value.length, box.value.length, 'preserve');
+const lower = text => text.trim().toLocaleLowerCase('hu');
+
+// Egy sor felvétele vagy törlése a szövegmezőben, a még el nem mentett gépelés és a kurzor megtartásával.
+function editLines(entry, on) {
+  const box = $('lines'), rows = box.value.split('\n'), same = row => lower(row) === lower(entry);
+  if (on && !rows.some(same)) box.setRangeText((box.value && !box.value.endsWith('\n') ? '\n' : '') + entry, box.value.length, box.value.length, 'preserve');
   for (let i = rows.length - 1; !on && i >= 0; i--) {
     if (!same(rows[i])) continue;
     const start = rows.slice(0, i).join('\n').length, last = i === rows.length - 1;
     box.setRangeText('', start + (i && !last ? 1 : 0), start + (i ? 1 : 0) + rows[i].length + (last ? 0 : 1), 'preserve');
   }
-  if (clean) listed = box.value;
+}
+
+// A szerver listájának átvétele. Félbehagyott gépelésnél csak a máshol felvett és törölt tételek kerülnek be.
+function merge(names) {
+  const box = $('lines'), before = listed ? listed.split('\n') : [], text = names.join('\n');
+  const missing = (from, list) => from.filter(n => !list.some(m => lower(m) === lower(n)));
+  if (box.value === listed) box.value = text;
+  else {
+    for (const n of missing(names, before)) editLines(n, true);
+    for (const n of missing(before, names)) editLines(n, false);
+  }
+  listed = text;
 }
 
 // A szerver állapotának átvétele. Igaz, ha közben a termékek is cserélődtek (háttérben lefutott frissítés).
@@ -319,9 +343,7 @@ function adopt(next) {
   }
   watched.clear();
   for (const w of data.watch) watched.add(w.name.toLocaleLowerCase('hu'));
-  const text = data.watch.map(w => w.name).join('\n');
-  if ($('lines').value === listed) $('lines').value = text;
-  listed = text;
+  merge(data.watch.map(w => w.name));
   $('updated').textContent = `· frissítve ${data.updated}`;
   $('errors').hidden = !data.errors.length;
   $('errors').textContent = data.errors.join(' · ');
@@ -470,8 +492,18 @@ $('edit').onsubmit = async e => {
   button.disabled = true;
   $('saving').textContent = 'Keresés az újságokban, kb. fél perc…';
   try {
-    const r = await fetch('watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('lines').value }) });
+    await Promise.all(queue.values());
+    const r = await fetch('watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: $('lines').value, base: listed }) });
+    if (r.status === 409) {
+      const { lines } = await r.json();
+      await sync().catch(() => {});
+      merge(lines);
+      $('saving').textContent = 'A lista közben máshol megváltozott. A változás bekerült a mezőbe: nézd át, és ments újra.';
+      button.disabled = false;
+      return;
+    }
     if (!r.ok) throw new Error(r.status);
+    await Promise.all(queue.values());
     location.reload();
   } catch (error) {
     $('saving').textContent = `Nem sikerült (${error.message}), próbáld újra.`;
