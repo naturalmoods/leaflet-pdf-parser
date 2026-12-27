@@ -288,6 +288,16 @@ class Watch(unittest.TestCase):
         self.assertEqual(self.file.read_bytes(), self.start.encode())
         self.assertEqual({f.name for f in self.file.parent.iterdir()}, {"watch.txt", "products.json"})
 
+    def test_failed_rollback_keeps_backup(self):
+        def publish(*a):
+            broken = patch.object(Path, "replace", side_effect=OSError(5, "lemezhiba"))
+            broken.start()
+            self.addCleanup(broken.stop)
+            raise OSError(5, "lemezhiba")
+        with patch.object(leaflet, "publish", publish):
+            self.assertEqual(self.post({"remove": "sör"}), 500)
+        self.assertEqual((self.file.parent / "watch.txt.bak").read_bytes(), self.start.encode())
+
     def test_first_save_without_watch_file(self):
         self.file.unlink()
         self.assertEqual(self.post({"add": "tej"}), 204)

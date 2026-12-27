@@ -438,18 +438,17 @@ class Handler(SimpleHTTPRequestHandler):
                     # A régi tartalom előre lemezre kerül: tele lemeznél a visszaállítás csak átnevezés lehet.
                     real = file.resolve()
                     backup = real.with_name(real.name + ".bak")
+                    write_atomic(backup, old)
+                    if real.exists():
+                        shutil.copymode(real, backup)
                     try:
-                        write_atomic(backup, old)
-                        if real.exists():
-                            shutil.copymode(real, backup)
                         write_atomic(file, new.encode())
-                        try:
-                            publish(last["products"], last["groups"], last["load_errors"])
-                        except Exception:
-                            backup.replace(real)
-                            raise
-                    finally:
-                        backup.unlink(missing_ok=True)
+                        publish(last["products"], last["groups"], last["load_errors"])
+                    except Exception:
+                        # Ha ez sem sikerül, a .bak megmarad, benne a régi lista.
+                        backup.replace(real)
+                        raise
+                    backup.unlink()
         except Exception as e:
             print(f"HIBA figyelőlista: {e}", file=sys.stderr)
             return self.send_error(500)
