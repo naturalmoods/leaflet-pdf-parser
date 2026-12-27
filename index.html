@@ -22,6 +22,7 @@
         <input type="search" id="q" placeholder="Név vagy márka" aria-label="Keresés" class="h-11 w-full rounded-full border border-line bg-surface pr-4 pl-11 text-base transition placeholder:text-muted hover:border-ink/40 focus:border-ink focus:ring-4 focus:ring-ink/10 focus:outline-none">
       </div>
       <button id="today"></button>
+      <button id="hidden" hidden class="h-10 rounded-full border border-line bg-surface px-4 font-medium transition hover:border-ink"></button>
       <div id="stores" role="group" aria-label="Üzlet" class="fade-x -m-1 flex max-w-full min-w-0 gap-2 overflow-x-auto p-1"></div>
     </div>
     <div id="filter" class="flex items-center gap-2">
@@ -49,6 +50,13 @@
     <button id="offers-close" aria-label="Bezárás" class="grid size-10 shrink-0 place-items-center rounded-full border border-line transition hover:bg-ink hover:text-paper"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
   </div>
   <div id="offers-list" class="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] sm:gap-4"></div>
+</dialog>
+<dialog id="restore" closedby="any" aria-labelledby="restore-title" class="pop m-auto max-h-[92dvh] w-[min(96vw,32rem)] max-w-none overflow-auto rounded-3xl bg-paper p-4 text-ink sm:p-6">
+  <div class="mb-4 flex items-center gap-3">
+    <h2 id="restore-title" class="min-w-0 flex-1 text-xl font-semibold tracking-tight">Elrejtettek</h2>
+    <button id="restore-close" aria-label="Bezárás" class="grid size-10 shrink-0 place-items-center rounded-full border border-line transition hover:bg-ink hover:text-paper"><svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div id="restore-list"></div>
 </dialog>
 <dialog id="view" closedby="any" aria-labelledby="title" class="pop m-auto h-[96dvh] max-h-none w-[min(96vw,70rem)] max-w-none grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-3 rounded-3xl bg-surface p-3 text-ink open:grid">
   <div class="flex items-center gap-2">
@@ -104,6 +112,18 @@ const name = p => p.brand && !p.name.toLowerCase().startsWith(p.brand.toLowerCas
 const picked = key => new Set(JSON.parse(localStorage.getItem(key) ?? '[]'));
 const active = { groups: picked('groups'), stores: picked('stores') };
 let shown = [], list = shown, at = 0;
+// Elrejtettek: a szerver listája, fölötte a még mentés alatt álló kérések. gone = ami most rejtve van (kulcs -> név).
+let saved = { groups: [], products: [] }, revision = 0, gone = { group: new Map(), product: new Map() }, hiding = Promise.resolve(), offered;
+const pending = [];
+function applyHidden() {
+  gone = { group: new Map(saved.groups.map(g => [g, g])), product: new Map(saved.products.map(p => [p.key, p.name])) };
+  for (const op of pending) op.on ? gone[op.kind].set(op.key, op.name) : gone[op.kind].delete(op.key);
+  const total = gone.group.size + gone.product.size;
+  $('hidden').hidden = !total;
+  $('hidden').textContent = `Elrejtettek (${total})`;
+}
+// A Figyelt nézetben a rejtettek is látszanak.
+const shows = p => view === 'watch' || !(gone.group.has(p.group) || gone.product.has(p.key));
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -129,7 +149,8 @@ const logo = store => Object.assign(el('img'), { src: `/static/${store.toLowerCa
 function chips(kind, field, names) {
   $(kind).replaceChildren();
   for (const n of names) {
-    const total = products.filter(p => visible(p) && p[field] === n).length;
+    if (kind === 'groups' && view !== 'watch' && gone.group.has(n)) continue;
+    const total = products.filter(p => visible(p) && shows(p) && p[field] === n).length;
     if (!total && !active[kind].has(n)) continue;
     const b = el('button', CHIP, kind === 'stores' ? '' : n);
     b.setAttribute('aria-label', `${n}, ${total} termék`);
@@ -199,6 +220,14 @@ function card(p, i, section) {
   const key = `${view} ${section} ${p.n}`;
   const b = made.get(key) ?? build(p);
   made.set(key, b);
+  b.dataset.key = key;
+  // A „Máshol is kapható” doboz a rejtettektől függ. A kártyát nem építjük újra, mert a megjegyzett magassága elveszne, és ugrana a lap.
+  if (+(b.dataset.revision ?? revision) !== revision && pairOf.has(p)) {
+    b.querySelector('[data-elsewhere]')?.remove();
+    const others = elsewhere(p);
+    if (others.length) b.append(alternatives(p, others));
+  }
+  b.dataset.revision = revision;
   b.querySelectorAll('[data-generic]').forEach(paintStar);
   b.firstChild.onclick = () => { list = shown; open(i); $('view').showModal(); };
   return b;
@@ -229,8 +258,16 @@ function build(p, inOffers) {
   if (p.check) info.append(el('div', 'mt-1.5 rounded-lg border border-dashed border-ink px-2.5 py-1.5 text-xs font-medium', 'Ellenőrizd az oldalon!'));
   main.append(band, photo, info);
   b.append(main);
-  // Régebbi products.json-ban még nincs általános név.
-  if (p.generic) b.append(star(p.generic));
+  // Régebbi products.json-ban még nincs általános név, se kulcs.
+  const actions = el('div', 'flex border-t border-line');
+  if (p.generic) actions.append(star(p.generic));
+  if (view !== 'watch' && p.key) {
+    const label = name(p).replace(/\s+/g, ' ').trim();
+    const hide = hideButton('product', p.key, label, 'ml-auto grid size-11 shrink-0 place-items-center text-muted transition hover:bg-ink/5 hover:text-ink');
+    hide.innerHTML = EYE_OFF;
+    actions.append(hide);
+  }
+  if (actions.firstChild) b.append(actions);
   const others = inOffers ? [] : elsewhere(p);
   if (others.length) b.append(alternatives(p, others));
   return b;
@@ -245,7 +282,7 @@ function paintStar(s) {
 const paintStars = () => document.querySelectorAll('[data-generic]').forEach(paintStar);
 
 function star(generic) {
-  const s = el('button', 'group flex min-h-11 w-full items-center gap-2 border-t border-line px-3 py-2 text-left text-xs font-medium text-muted transition hover:bg-ink/5 aria-busy:animate-pulse aria-pressed:font-semibold aria-pressed:text-ink sm:px-4');
+  const s = el('button', 'group flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left text-xs font-medium text-muted transition hover:bg-ink/5 aria-busy:animate-pulse aria-pressed:font-semibold aria-pressed:text-ink sm:px-4');
   s.innerHTML = '<svg class="size-5 shrink-0 group-aria-pressed:fill-current" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"/></svg>';
   s.append(el('span', 'min-w-0 break-words', generic));
   s.dataset.generic = generic;
@@ -253,6 +290,77 @@ function star(generic) {
   s.onclick = () => toggle(generic);
   paintStar(s);
   return s;
+}
+
+const EYE_OFF = '<svg class="size-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.7 5.1A10 10 0 0 1 22 12a14 14 0 0 1-2.2 3M6.6 6.6A14 14 0 0 0 2 12a10.5 10.5 0 0 0 15.4 5.4M14.1 14.2a3 3 0 0 1-4.3-4.3M3 3l18 18"/></svg>';
+function hideButton(kind, key, label, cls) {
+  const b = el('button', cls);
+  b.dataset.hide = `${kind} ${key}`;
+  b.setAttribute('aria-label', `Elrejtés: ${label}`);
+  b.onclick = () => setHidden(kind, key, label, true);
+  return b;
+}
+
+function setHidden(kind, key, label, on) {
+  const op = { kind, key, name: label, on };
+  pending.push(op);
+  hiddenChanged();
+  say(`${on ? 'Elrejtve' : 'Visszaállítva'}: ${label}`, false, on && ['Visszavonás', () => {
+    setHidden(kind, key, label, false);
+    (document.querySelector(`[data-hide="${CSS.escape(`${kind} ${key}`)}"]`) ?? $('views').querySelector('[aria-pressed=true]')).focus({ preventScroll: true });
+  }]);
+  // Egymás után mennek, így mindig az utolsó válasz a legfrissebb.
+  hiding = hiding.then(async () => {
+    let failed;
+    try {
+      const body = kind === 'group' ? { group: key, hidden: on } : { product: key, name: label, hidden: on };
+      const r = await fetch('hidden', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error(r.status);
+      saved = await r.json();
+    } catch (error) {
+      failed = error;
+    }
+    pending.splice(pending.indexOf(op), 1);
+    hiddenChanged();
+    if (failed) say(`Nem sikerült menteni: ${label} (${failed.message}), próbáld újra.`, true);
+  });
+}
+
+const signature = () => JSON.stringify([[...gone.group.keys()].sort(), [...gone.product.keys()].sort()]);
+function hiddenChanged() {
+  const before = signature();
+  applyHidden();
+  if (signature() === before) return;
+  // Ha a fókuszált gomb eltűnik, a helyére lépő kapja a fókuszt.
+  const focused = document.activeElement, scope = focused.closest('#list, #offers-list, #restore-list');
+  const buttons = () => [...scope.querySelectorAll('[data-hide], [data-show]')], index = scope ? buttons().indexOf(focused) : -1;
+  revision++;
+  filters();
+  redraw();
+  if ($('offers').open) fillOffers();
+  if ($('restore').open) fillRestore();
+  if (index < 0 || focused.isConnected) return;
+  const left = buttons(), dialog = scope.closest('dialog');
+  (left[Math.min(index, left.length - 1)] ?? dialog?.querySelector('button') ?? $('views').querySelector('[aria-pressed=true]')).focus({ preventScroll: true });
+}
+
+function fillRestore() {
+  const blocks = [];
+  for (const [kind, title] of [['group', 'Csoportok'], ['product', 'Termékek']]) {
+    if (!gone[kind].size) continue;
+    const rows = el('ul', 'mb-4 divide-y divide-line');
+    for (const [key, label] of gone[kind]) {
+      const row = el('li', 'flex items-center gap-3 py-2'), b = el('button', CHIP.replace('h-9', 'h-10'), 'Visszaállítás');
+      b.dataset.show = key;
+      b.setAttribute('aria-label', `Visszaállítás: ${label}`);
+      b.onclick = () => setHidden(kind, key, label, false);
+      row.append(el('span', 'min-w-0 flex-1 break-words', label), b);
+      rows.append(row);
+    }
+    blocks.push(el('h3', 'font-semibold', title), rows);
+  }
+  if (!blocks.length) blocks.push(el('p', 'text-muted', 'Nincs elrejtett elem.'));
+  $('restore-list').replaceChildren(...blocks);
 }
 
 const toast = $('toast');
@@ -265,11 +373,18 @@ function placeToast() {
 for (const d of document.querySelectorAll('dialog')) new MutationObserver(placeToast).observe(d, { attributeFilter: ['open'] });
 
 let hideToast;
-function say(text, stays) {
+function say(text, stays, action) {
   clearTimeout(hideToast);
   toast.textContent = text;
+  if (action) {
+    const b = el('button', 'ml-2 min-h-10 min-w-10 rounded-full px-3 font-semibold underline underline-offset-4 focus-visible:outline-paper', action[0]);
+    b.onclick = action[1];
+    toast.append(b);
+  }
   placeToast();
-  if (!stays) hideToast = setTimeout(() => say('', true), 4000);
+  // Gombos üzenet tovább marad, és a fókuszált gombot nem vesszük el.
+  const expire = () => toast.contains(document.activeElement) ? hideToast = setTimeout(expire, 4000) : say('', true);
+  if (!stays) hideToast = setTimeout(expire, action ? 10000 : 4000);
 }
 
 function toggle(generic) {
@@ -364,22 +479,26 @@ async function sync() {
   if (changed || view === 'watch') redraw();
 }
 
-// Újrarajzolás úgy, hogy a látott kártya, a sorok görgetése és a fókusz a helyén maradjon.
+// Újrarajzolás úgy, hogy a látott kártyák, a sorok görgetése és a fókusz a helyén maradjon.
 function redraw() {
   const focused = document.activeElement;
-  const anchor = scrollY && [...$('list').querySelectorAll('.card')].find(c => c.getBoundingClientRect().bottom > 0);
-  const top = anchor && anchor.getBoundingClientRect().top;
+  const cards = scrollY ? [...$('list').querySelectorAll('.card')] : [];
+  const first = cards.findIndex(c => c.getBoundingClientRect().bottom > 0);
+  // Több jelölt, mert az első el is tűnhet (elrejtés).
+  const anchors = first < 0 ? [] : cards.slice(first, first + 12).map(c => [c.dataset.key, c.getBoundingClientRect().top]);
   const rows = new Map([...$('list').querySelectorAll('.strip')].map(s => [s.ariaLabel, s.scrollLeft]));
   render();
   for (const s of $('list').querySelectorAll('.strip')) s.scrollLeft = rows.get(s.ariaLabel) ?? 0;
-  if (anchor?.isConnected) scrollBy(0, anchor.getBoundingClientRect().top - top);
+  const after = new Map([...$('list').querySelectorAll('.card')].map(c => [c.dataset.key, c]));
+  const anchor = anchors.find(([key]) => after.has(key));
+  if (anchor) scrollBy(0, after.get(anchor[0]).getBoundingClientRect().top - anchor[1]);
   if (focused.isConnected) focused.focus({ preventScroll: true });
 }
 
 // Ugyanez a termék a többi boltban: boltonként a legolcsóbb, még megvehető ajánlat.
 function elsewhere(p) {
   const best = new Map();
-  for (const o of cheapest((pairOf.get(p) ?? []).filter(o => o.store !== p.store && buyable(o)), p.per?.[1]))
+  for (const o of cheapest((pairOf.get(p) ?? []).filter(o => o.store !== p.store && buyable(o) && shows(o)), p.per?.[1]))
     if (!best.has(o.store)) best.set(o.store, o);
   return [...best.values()];
 }
@@ -387,6 +506,7 @@ const buyable = p => live(p) && !(p.to < today);
 
 function alternatives(p, others) {
   const b = el('button', 'm-2 mt-0 grid gap-1 rounded-xl bg-ink/5 p-2 text-left text-xs transition hover:bg-ink/10');
+  b.dataset.elsewhere = '';
   b.append(el('span', 'px-1 font-semibold', 'Máshol is kapható'));
   for (const o of others) {
     const row = el('span', 'flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1'), diff = difference(p, o);
@@ -397,16 +517,21 @@ function alternatives(p, others) {
     b.append(row);
   }
   b.onclick = () => {
-    list = cheapest([p, ...pairOf.get(p).filter(o => o !== p && buyable(o))], p.per?.[1]);
+    offered = p;
     $('offers-title').textContent = name(p);
-    $('offers-list').replaceChildren(...list.map((o, i) => {
-      const c = build(o, true);
-      c.firstChild.onclick = () => { open(i); $('view').showModal(); };
-      return c;
-    }));
+    fillOffers();
     $('offers').showModal();
   };
   return b;
+}
+
+function fillOffers() {
+  list = cheapest([offered, ...(pairOf.get(offered) ?? []).filter(o => o !== offered && buyable(o))].filter(shows), offered.per?.[1]);
+  $('offers-list').replaceChildren(...list.map((o, i) => {
+    const c = build(o, true);
+    c.firstChild.onclick = () => { open(i); $('view').showModal(); };
+    return c;
+  }));
 }
 
 // Hány százalékkal drágább (+) vagy olcsóbb (-) a másik ajánlat; csak azonos egységben mérhető.
@@ -437,12 +562,13 @@ const rank = p => onToday(p) ? 0 : p.from > today ? 1 : 2;
 
 function render() {
   const words = $('q').value.toLocaleLowerCase('hu').split(/\s+/).filter(Boolean);
-  const byGroup = view === 'all' && active.groups.size;
-  const fits = p => visible(p) && (!byGroup || active.groups.has(p.group)) &&
+  // Az elrejtett csoport kijelölése nem számít, különben üres lap maradna.
+  const byGroup = view === 'all' && [...active.groups].some(g => !gone.group.has(g));
+  const fits = p => visible(p) && shows(p) && (!byGroup || active.groups.has(p.group)) &&
     (!active.stores.size || active.stores.has(p.store)) && words.every(w => name(p).toLocaleLowerCase('hu').includes(w));
   for (const b of $('views').querySelectorAll('button')) b.setAttribute('aria-pressed', b.dataset.view === view);
   $('filter').hidden = view !== 'all';
-  $('all').hidden = !active.groups.size;
+  $('all').hidden = !byGroup;
   $('edit').hidden = view !== 'watch';
   shown = [];
   const blocks = [], misses = [], strip = view === 'watch' && data.watch.length > 1;
@@ -450,7 +576,7 @@ function render() {
     const hits = items.filter(fits);
     if (view === 'watch') hits.sort((a, b) => rank(a) - rank(b));
     // Összehasonlítás csak akkor van, ha szűrés és lejárat után is két bolt marad; boltszűrőnél az egyik is elég.
-    if (view === 'pairs' && !active.stores.size && new Set(items.filter(visible).map(p => p.store)).size < 2) continue;
+    if (view === 'pairs' && !active.stores.size && new Set(items.filter(p => visible(p) && shows(p)).map(p => p.store)).size < 2) continue;
     if (!hits.length) {
       if (view === 'watch') misses.push(title);
       continue;
@@ -461,7 +587,14 @@ function render() {
     const grid = el('div', strip ? 'strip' : 'grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] sm:gap-4');
     grid.append(...hits.map(p => card(p, shown.push(p) - 1, n)));
     if (strip) Object.assign(grid, { tabIndex: 0, role: 'group', ariaLabel: title });
-    blocks.push(h, grid);
+    if (view === 'all') {
+      const row = el('div', 'mt-10 mb-4 flex items-center gap-3'), hide = hideButton('group', title, title, 'ml-auto flex h-10 shrink-0 items-center gap-2 rounded-full px-3 font-medium text-muted transition hover:bg-ink/5 hover:text-ink');
+      hide.innerHTML = EYE_OFF;
+      hide.append('Elrejtés');
+      h.className = 'min-w-0 text-2xl font-semibold tracking-tight break-words';
+      row.append(h, hide);
+      blocks.push(row, grid);
+    } else blocks.push(h, grid);
   }
   if (misses.length) blocks.push(el('p', 'mt-4 text-muted opacity-70', `Nincs találat: ${misses.join(', ')}`));
   $('count').textContent = `${shown.length} termék`;
@@ -479,11 +612,23 @@ function open(i) {
   $('mark').scrollIntoView({ block: 'center' });
 }
 
+try {
+  const r = await fetch('hidden.json', { cache: 'no-store' });
+  if (r.status !== 404) {
+    if (!r.ok) throw new Error(r.status);
+    saved = await r.json();
+  }
+  applyHidden();
+} catch (error) {
+  saved = { groups: [], products: [] };
+  say(`Az elrejtettek listája nem olvasható (${error.message}).`, true);
+}
 $('lines').value = '';
 adopt(await response.json());
 for (const b of $('views').querySelectorAll('button')) b.onclick = () => {
   view = b.dataset.view;
   localStorage.setItem('view', view);
+  filters();
   render();
 };
 $('edit').onsubmit = async e => {
@@ -544,12 +689,16 @@ $('prev').onclick = () => open(at - 1);
 $('next').onclick = () => open(at + 1);
 $('close').onclick = () => $('view').close();
 $('offers-close').onclick = () => $('offers').close();
+$('hidden').onclick = () => { fillRestore(); $('restore').showModal(); };
+$('restore-close').onclick = () => $('restore').close();
+// Ha minden visszajött, a nyitó gomb eltűnt, a fókusz a nézetváltóra kerül.
+$('restore').onclose = () => { if ($('hidden').hidden) $('views').querySelector('[aria-pressed=true]').focus({ preventScroll: true }); };
 $('sheet').onload = () => $('mark').scrollIntoView({ block: 'center' });
 $('view').onkeydown = e => {
   if (e.key === 'ArrowLeft') open(at - 1);
   if (e.key === 'ArrowRight') open(at + 1);
 };
-if (!('closedBy' in HTMLDialogElement.prototype)) for (const d of [$('view'), $('offers')]) d.onclick = e => {
+if (!('closedBy' in HTMLDialogElement.prototype)) for (const d of [$('view'), $('offers'), $('restore')]) d.onclick = e => {
   const r = d.getBoundingClientRect();
   if (e.target === d && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) d.close();
 };
