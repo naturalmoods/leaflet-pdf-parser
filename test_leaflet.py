@@ -1,12 +1,13 @@
 import json, tempfile, threading, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
-from datetime import date
+from datetime import date, timedelta
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+import fetch
 import leaflet
 
 from fetch import OWN_FILE, aldi_page, penny_dates, spar_page
@@ -67,6 +68,20 @@ class Test(unittest.TestCase):
         page = '<title>\n ALDI - 52. hét / 2026.12.27.-2026.12.30. - Oldal 1</title> "downloadPdfUrl":"https://x/pdfs/ab-1.pdf?a=1\\u0026b=2"'
         self.assertEqual(aldi_page(page), (date(2026, 12, 27), date(2026, 12, 30), "ab-1", "https://x/pdfs/ab-1.pdf?a=1&b=2"))
         self.assertIsNone(aldi_page("<title>Karbantartás</title>"))
+
+    def test_fetch_error_shown_only_without_valid_leaflet(self):
+        today, urls = date.today(), []
+
+        def refuse(url):
+            urls.append(url)
+            raise OSError("403")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetch, "read", refuse), redirect_stderr(StringIO()) as log, \
+                patch.multiple(fetch, lidl=lambda t: [], aldi=lambda t: [], penny=lambda t: []):
+            (Path(tmp) / f"{today}_spar_{today}_x.pdf").touch()
+            (Path(tmp) / f"{today + timedelta(9)}_interspar_{today + timedelta(3)}_x.pdf").touch()  # még nem érvényes
+            self.assertEqual(fetch.fetch(Path(tmp)), ["INTERSPAR letöltés: 403"])
+        self.assertIn("SPAR letöltés: 403 (van érvényes újság)", log.getvalue())
+        self.assertEqual(len(urls), 1)
 
     def test_spar_page(self):
         link = '<a href="/f/{0}.pdf" title="x" target="_blank">\n <div class="downloads__filename strong">{1}</div>'

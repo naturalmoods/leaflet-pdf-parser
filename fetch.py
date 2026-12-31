@@ -1,5 +1,5 @@
 """Letölti a boltok most érvényes és következő akciós újságját a pdfs/ mappába, a lejártakat törli."""
-import html, json, re, shutil, subprocess, tempfile
+import html, json, re, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from urllib.error import HTTPError
@@ -82,14 +82,6 @@ def spar_page(page, name, today):
     return [(near(today, int(a), int(b)), near(today, int(c), int(d)), key, SPAR + url) for url, key, a, b, c, d in found]
 
 
-def spar(today):
-    return spar_page(read(SPAR + "/ajanlatok").decode(), "SPAR", today)
-
-
-def interspar(today):
-    return spar_page(read(SPAR + "/ajanlatok").decode(), "INTERSPAR", today)
-
-
 def penny_dates(page, today):
     text = re.search(r'<meta name="description" content="([^"]*)"', page)
     found = re.findall(rf"({'|'.join(MONTHS)}) (\d+)\.", html.unescape(text[1]).lower()) if text else []
@@ -145,17 +137,25 @@ def download(url, part):
 
 
 def fetch(folder):
-    """Visszaadja a hibaüzeneteket; az egyik bolt hibája nem akasztja meg a többit."""
+    """Visszaadja a hibaüzeneteket; az egyik bolt hibája nem akasztja meg a többit.
+
+    Amíg a boltnak van ma érvényes újságja, a hibája csak a naplóba kerül."""
     today, errors = date.today(), []
     for f in folder.glob("*.pdf"):
         own = OWN_FILE.fullmatch(f.name)
         if own and date.fromisoformat(own[1]) < today:
             f.unlink()
-    for store in (lidl, aldi, spar, interspar, penny):
+    # A SPAR és az INTERSPAR oldala közös: egy kérés, és ha az hibázik, mindkettőnek az a hibája.
+    with ThreadPoolExecutor(1) as pool:
+        page = pool.submit(read, SPAR + "/ajanlatok")
+    stores = {"lidl": lidl, "aldi": aldi, "penny": penny,
+              "spar": lambda today: spar_page(page.result().decode(), "SPAR", today),
+              "interspar": lambda today: spar_page(page.result().decode(), "INTERSPAR", today)}
+    for name, store in stores.items():
         try:
             listed = store(today)
             for start, end, key, url in listed:
-                target = folder / f"{end}_{store.__name__}_{start}_{key}.pdf"
+                target = folder / f"{end}_{name}_{start}_{key}.pdf"
                 if end < today or target.exists():
                     continue
                 print("Letöltés:", target.name, flush=True)
@@ -166,9 +166,14 @@ def fetch(folder):
                         raise RuntimeError(f"nem PDF jött: {url}")
                 part.rename(target)
                 # Az előzetes helyére feltett végleges újság mellé nem kell a régi.
-                for old in folder.glob(f"{end}_{store.__name__}_{start}_*.pdf"):
+                for old in folder.glob(f"{end}_{name}_{start}_*.pdf"):
                     if old != target and not any(old.stem.endswith(f"_{k}") for _, _, k, _ in listed):
                         old.unlink()
         except Exception as e:
-            errors.append(f"{STORES[store.__name__]} letöltés: {e}")
+            error = f"{STORES[name]} letöltés: {e}"
+            owns = [own for f in folder.glob("*.pdf") if (own := OWN_FILE.fullmatch(f.name)) and own[2] == name]
+            if any(own[3] <= today.isoformat() <= own[1] for own in owns):
+                print("HIBA", error, "(van érvényes újság)", file=sys.stderr, flush=True)
+            else:
+                errors.append(error)
     return errors

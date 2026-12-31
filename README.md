@@ -24,7 +24,7 @@ Kell hozzá Docker, és Claude-előfizetés: az újságokat a Claude Code olvass
 
 Utána: http://localhost:8123/. Az első feldolgozás géptől függően fél óránál is tovább tarthat, és a termékek csak a végén jelennek meg. A `docker compose logs -f` mutatja, hol jár.
 
-A SPAR oldala néha elutasítja a gépi letöltést (403-as hiba). Ilyenkor a SPAR vagy az INTERSPAR újságja hiányozhat, a program 6 óránként újrapróbálja.
+A SPAR oldala néha elutasítja a gépi letöltést (403-as hiba). A program 6 óránként újrapróbálja, és az oldalon csak akkor jelez hibát, ha a boltnak nincs ma érvényes újságja.
 
 A felületen nincs belépés, ezért alapból csak a saját gépedről érhető el. Más gépről a `.env` `BIND` sorával nyithatod meg, csak megbízható hálózaton.
 

@@ -57,6 +57,6 @@ Finish by telling the user: the watch list is edited on the page, new leaflets a
 ## Problems
 
 - `HIBA ... claude:` in the log: sign-in or quota. Run the tiny request from step 3 and read its message.
-- SPAR or INTERSPAR fails with `403`: their site sometimes refuses automated downloads. The program tries again every 6 hours; do not try to get around the block.
+- SPAR or INTERSPAR fails with `403`: their site sometimes refuses automated downloads. The program tries again every 6 hours. While the store still has a leaflet valid today, the error is only in the log, not on the page. Do not try to get around the block.
 - One store fails and the others work: that store probably changed its site. Report it to the user; it does not affect the rest.
 - Never run `docker compose down -v` or delete the volumes without the user's explicit yes: that erases the watch list and the processed leaflets.
